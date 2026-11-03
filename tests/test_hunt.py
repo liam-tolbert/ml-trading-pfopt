@@ -98,7 +98,6 @@ def test_rs_floor_and_tier():
     ok("rs 69 excluded by floor", "CCC" not in got)
     ok("floor keeps the rest", got == ["AAA", "BBB", "DDD", "EEE"])
     ok("min_rs is 70", pl.MIN_RS == 70)
-    ok("tier B is asked for by name", list(pl.candidates(b, tier="B")["ticker"]) == ["ZZZ"])
 
 
 def test_bucket_boundaries():
@@ -933,15 +932,6 @@ def test_rules_hash_and_scan_read():
        pick == rv.label_sample(names, 4, "2026-10-18") and len(pick) == 4
        and pick == [t for t in names if t in pick])
     ok("no sample size means every name", rv.label_sample(names, 0, "x") == names)
-    tier_b = [f"B{i}" for i in range(10)]
-    alone = rv.label_rows(names, tier_b, 4, 0, "2026-10-18")
-    mixed = rv.label_rows(names, tier_b, 4, 3, "2026-10-18")
-    ok("a tier-B draw leaves the tier-A names as label_sample picks them",
-       alone == [(t, "A") for t in pick] and mixed[:4] == alone)
-    ok("the tier-B names are seeded, tagged B and come after tier A",
-       [tier for _, tier in mixed[4:]] == ["B"] * 3
-       and mixed == rv.label_rows(names, tier_b, 4, 3, "2026-10-18")
-       and {t for t, _ in mixed[4:]} <= set(tier_b))
 
 
 def test_labels_and_score():
@@ -949,16 +939,15 @@ def test_labels_and_score():
     from src.stock_screener.hunt import reviewer as rv
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "labels.csv"
-        rv.write_label_template(path, [("AAA", "A"), ("ZZZ", "B")])
-        ok("the template has a blank row per ticker, with its tier",
-           rv.read_labels(path) == {"AAA": {"ticker": "AAA", "tier": "A"},
-                                    "ZZZ": {"ticker": "ZZZ", "tier": "B"}})
+        path.write_text("ticker,scan_date,verdict,volume\nAAA,2026-10-16,,\nBBB,,FAIL,mixed\n")
+        ok("blank answers are dropped and columns off the form are ignored",
+           rv.read_labels(path) == {"AAA": {"ticker": "AAA"},
+                                    "BBB": {"ticker": "BBB", "verdict": "FAIL",
+                                            "volume": "mixed"}})
         path.write_text("ticker,verdict,volume\nAAA,PASS,dry\n")
         ok("an answer off the list is refused", _raises(lambda: rv.read_labels(path)))
         path.write_text("ticker,verdict\nAAA,BUY\n")
         ok("a bad verdict is refused", _raises(lambda: rv.read_labels(path)))
-        path.write_text("ticker,tier\nAAA,C\n")
-        ok("a tier other than A or B is refused", _raises(lambda: rv.read_labels(path)))
     mine = {"A": {"verdict": "PASS", "volume": "drying_up"},
             "B": {"verdict": "FAIL", "volume": "mixed"},
             "C": {"verdict": "PASS-"}, "D": {"verdict": "PASS"}}
@@ -979,57 +968,222 @@ def test_labels_and_score():
        and sc["verdict"]["confusion"]["PASS"]["PASS"] == 1)
     ok("kappa is below the raw agreement", sc["verdict"]["kappa"] == 0.2)
     ok("perfect agreement is kappa 1", rv.score(mine, mine)["verdict"]["kappa"] == 1.0)
-    ok("a PASS with no tier is listed under ?", sc["pass_by_tier"] == {"?": ["A", "D"]})
-    tiered = {**{t: {**r, "tier": "A"} for t, r in mine.items()},
-              "E": {"verdict": "PASS", "tier": "B"}, "F": {"verdict": "FAIL", "tier": "B"}}
-    sc2 = rv.score(tiered, theirs)
-    ok("a tier-B PASS the review never saw is counted as a missed setup",
-       sc2["pass_by_tier"] == {"A": ["A", "D"], "B": ["E"]})
-    ok("tier-B names leave kappa and missed PASS as they were",
-       sc2["verdict"]["kappa"] == sc["verdict"]["kappa"]
-       and sc2["verdict"]["missed_pass"] == ["D"] and sc2["verdict"]["n"] == 4)
+    ok("a setup is PASS or PASS-, scored with two classes",
+       sc["setup"]["mine"] == 3 and sc["setup"]["missed_setup"] == ["D"]
+       and sc["setup"]["false_setup"] == ["B"])
+    ok("two-class kappa is below zero when the misses outweigh chance",
+       sc["setup"]["kappa"] == -0.333)
+    all_fail = {t: {"verdict": "FAIL"} for t in mine}
+    ok("kappa is None when chance alone predicts every name",
+       rv.score(all_fail, all_fail)["setup"]["kappa"] is None)
 
 
-def test_label_template_command():
-    """§6.111: the pre-registered sample held tier A only, so it could not show a setup
-    the detector left in tier B. ``--sample-b`` adds tier-B names to the same file and
-    draws their sheets; it needs matplotlib, so it runs where the hunt runs."""
+def test_payload_from_frame_matches_scan():
+    """§6.113: the hand benchmark re-reads frozen frames with a second copy of the scan's
+    per-ticker steps. It MUST give what ``screen_universe`` gives, or a score would measure
+    the copy instead of the detector."""
+    from src.stock_screener.backtest_daily.synthetic_provider import make_synthetic
+    from src.stock_screener.cockpit.scan import screen_universe
+    data = make_synthetic(seed=7)
+    n, same = 0, True
+    for idx in (350, 420):
+        t = data.price.calendar()[idx]
+        prices = {data.price.ticker(p): data.price.prices(p).loc[:t]
+                  for p in data.winners + data.losers + data.late}
+        prices = {k: v for k, v in prices.items() if len(v) >= 200}
+        res = screen_universe(list(prices), prices, data.price.spy().loc[:t])
+        for c in res.candidates.to_dict("records"):
+            p = res.payloads[c["ticker"]]
+            row, new = pl.payload_from_frame(c["ticker"], p["df"], int(c["rs"]))
+            n += 1
+            same &= (row["tier"] == c["tier"] and row["pivot"] == c["pivot"]
+                     and row["stop"] == c["stop"]
+                     and new["vcp"]["contractions"] == p["vcp"]["contractions"]
+                     and new["levels"]["buy_zone"] == p["levels"]["buy_zone"]
+                     and new["dryup"] == p["dryup"])
+    ok(f"a frame alone gives the scan's tier, legs and levels ({n} passers)", n >= 5 and same)
+    ok("too short a frame is refused",
+       _raises(lambda: pl.payload_from_frame("X", prices[next(iter(prices))].tail(150), 80)))
+
+
+def _bench_bundles():
+    """Two scans a session apart: the second is ``_bundle()`` cut one bar earlier."""
+    b = _bundle()
+    early = _bundle()
+    for p in early.result.payloads.values():
+        p["df"] = p["df"].iloc[:-1]
+    return b, early
+
+
+def test_bench_add_and_draw():
+    """§6.113: labelled names join the benchmark with their frames; new names are drawn
+    once each across weeks, blank and blind to the tier."""
+    from src.stock_screener.hunt import bench as bn
+    from src.stock_screener.hunt import reviewer as rv
+    b, early = _bench_bundles()
+    with tempfile.TemporaryDirectory() as td:
+        bench = Path(td) / "bench"
+        labels = Path(td) / "labels.csv"
+        labels.write_text("ticker,tier,verdict\nAAA,A,PASS-\nBBB,B,FAIL\n")
+        bn.add(bench, b, labels, source="test")
+        ok("bench-add keeps the answers and drops the tier column",
+           bn.read_bench_labels(bench) == {"AAA": {"ticker": "AAA", "verdict": "PASS-"},
+                                           "BBB": {"ticker": "BBB", "verdict": "FAIL"}})
+        frame = pd.read_parquet(bn.frame_path(bench, bn.session(b), "AAA"))
+        ok("bench-add freezes the frame as the scan held it",
+           frame.equals(b.result.payloads["AAA"]["df"]))
+        ok("a name already in the benchmark is refused",
+           _raises(lambda: bn.add(bench, b, labels, source="test")))
+        labels.write_text("ticker,verdict\nAAA,FAIL\n")
+        ok("--skip-known leaves it out and keeps the first answer",
+           bn.add(bench, b, labels, source="test", skip_known=True) == []
+           and bn.read_bench_labels(bench)["AAA"]["verdict"] == "PASS-")
+
+        real = pl.payload_from_frame
+        pl.payload_from_frame = lambda t, df, rs, old=None: (
+            {"ticker": t, "tier": "A", "rs": rs, "vcp_quality": 50.0, "fund_score": 0},
+            {**(old or {}), "df": df})
+        try:
+            ok("a pool smaller than the draw stops before writing anything",
+               _raises(lambda: bn.draw(bench, [b, early], 2, "s", source="test"))
+               and len(bn.read_manifest(bench)) == 2)
+            drawn, _, pools = bn.draw(bench, [b, early], 1, "s", source="test")
+        finally:
+            pl.payload_from_frame = real
+        first = rv.label_sample(["ZZZ", "DDD", "EEE"], 1, f"s:{bn.session(early)}")[0]
+        man = bn.read_manifest(bench)
+        ok("the older scan draws first, with its own seed",
+           list(drawn["ticker"])[0] == first and list(drawn["scan_date"])[0] == bn.session(early))
+        ok("each name once: none already in the benchmark, none twice, RS under 70 left out",
+           len(set(man["ticker"])) == 4 and "CCC" not in set(man["ticker"])
+           and pools == {bn.session(early): 3, bn.session(b): 2})
+        rows = bn.read_bench_labels(bench)
+        ok("drawn names are blank in labels.csv, with no tier column",
+           all(rows[t] == {"ticker": t} for t in drawn["ticker"])
+           and "tier" not in (bench / "labels.csv").read_text().splitlines()[0])
+
+
+def _cli():
+    """The hunt CLI, or None in the Pi image, which carries neither it nor matplotlib."""
     try:
         from src.stock_screener.hunt import charts  # noqa: F401
     except ImportError:
-        print("  SKIP  label-template command (no matplotlib)")
-        return
-    import json
+        print("  SKIP  hunt CLI (no matplotlib)")
+        return None
     from src.stock_screener.hunt import __main__ as cli
-    from src.stock_screener.hunt import reviewer as rv
-    b = _bundle()
-    saved = pl.HUNT_DIR, pl.load_scan, pl.load_equity, pl._watchlist_tickers
+    return cli
+
+
+def test_bench_score_command():
+    """§6.113: bench-score re-reads every frozen frame with today's code, reviews it with
+    the rules and scores the user's answers; a folder that holds a review is not reused."""
+    import json
+    cli = _cli()
+    if cli is None:
+        return
+    from src.stock_screener.hunt import bench as bn
+    b, _ = _bench_bundles()
+    saved = pl.HUNT_DIR, pl._watchlist_tickers
     with tempfile.TemporaryDirectory() as td:
-        pl.HUNT_DIR = Path(td)
-        pl.load_scan = lambda: b
-        pl.load_equity = lambda: None
+        pl.HUNT_DIR = Path(td) / "hunt"
         pl._watchlist_tickers = lambda: []
         try:
-            for date in ("2026-10-18", "2026-10-19"):
-                d = pl.hunt_dir(date)
-                pl.diagnostics(b, pl.candidates(b)).to_csv(d / "diagnostics.csv", index=False)
-            cli.main(["label-template", "--sample", "2", "--date", "2026-10-18"])
-            cli.main(["label-template", "--sample", "2", "--sample-b", "1",
-                      "--date", "2026-10-19", "--seed", "2026-10-18"])
-            alone = rv.read_labels(Path(td) / "2026-10-18" / "labels.csv")
-            mixed = rv.read_labels(Path(td) / "2026-10-19" / "labels.csv")
-            sheets = Path(td) / "2026-10-19" / cli.LABEL_CHARTS / "sheets.json"
-            ok("without --sample-b the file holds tier A only and draws no sheets",
-               {r["tier"] for r in alone.values()} == {"A"} and len(alone) == 2
-               and not (Path(td) / "2026-10-18" / cli.LABEL_CHARTS).exists())
-            ok("--sample-b adds tier-B names after the same tier-A names",
-               list(mixed) == [*alone, "ZZZ"] and mixed["ZZZ"]["tier"] == "B")
-            ok("the tier-B names get their own sheets",
-               json.loads(sheets.read_text()) == {"sheet_001.png": ["ZZZ"]})
-            ok("a labels file is never overwritten",
-               cli.main(["label-template", "--date", "2026-10-19"]) == 2)
+            bench = Path(td) / "bench"
+            labels = Path(td) / "labels.csv"
+            labels.write_text("ticker,verdict\nAAA,PASS-\nBBB,FAIL\nDDD,\n")
+            bn.add(bench, b, labels, source="test")
+            rc = cli.main(["bench-score", "--date", "s1", "--bench", str(bench)])
+            out = json.loads((pl.HUNT_DIR / "s1" / "bench_score.json").read_text())
+            now = {r["ticker"]: r["tier"] for r in bn.rebuild(bench)[0].to_dict("records")}
+            ok("bench-score reviews every name and scores the labelled ones",
+               rc == 0 and out["names"] == 3 and out["labelled"] == 2
+               and out["verdict"]["n"] == 2 and "kappa" in out["setup"])
+            ok("setups are listed under the tier the detector gives them now",
+               out["setups_by_tier_now"] == {now["AAA"]: ["AAA"]})
+            ok("a folder that holds a review is not reused",
+               cli.main(["bench-score", "--date", "s1", "--bench", str(bench)]) == 2)
         finally:
-            pl.HUNT_DIR, pl.load_scan, pl.load_equity, pl._watchlist_tickers = saved
+            pl.HUNT_DIR, pl._watchlist_tickers = saved
+
+
+def _overlay(path: Path, rows: list) -> Path:
+    from src.stock_screener.hunt import bench as bn
+    bn.write_rows(path, bn.OVERLAY_COLUMNS, rows)
+    return path
+
+
+def test_bench_merge_answers():
+    """§6.114: the Hand Bench page's overlays fold into labels.csv in place, row order and
+    columns kept; the newest answer wins a conflict; a name outside the benchmark stops
+    the merge before anything is written; merged overlays end up empty."""
+    from src.stock_screener.hunt import bench as bn
+    b, _ = _bench_bundles()
+    with tempfile.TemporaryDirectory() as td:
+        bench = Path(td) / "bench"
+        labels = Path(td) / "labels.csv"
+        labels.write_text("ticker,verdict\nAAA,PASS-\nBBB,FAIL\nDDD,\n")
+        bn.add(bench, b, labels, source="test")
+        date = bn.session(b)
+        before = (bench / "labels.csv").read_text()
+        o1 = _overlay(Path(td) / "o1.csv", [
+            {"ticker": "DDD", "scan_date": date, "verdict": "PASS", "pattern": "vcp",
+             "labelled_at": "2026-11-01T10:00:00+00:00"},
+            {"ticker": "AAA", "scan_date": date, "verdict": "FAIL",
+             "labelled_at": "2026-11-01T10:00:00+00:00"}])
+        o2 = _overlay(Path(td) / "o2.csv", [
+            {"ticker": "DDD", "scan_date": date, "verdict": "FAIL",
+             "labelled_at": "2026-11-02T10:00:00+00:00"},
+            {"ticker": "BBB", "scan_date": date, "verdict": "FAIL",
+             "labelled_at": "2026-11-02T10:00:00+00:00"}])
+        out = bn.merge_answers(bench, [o1, o2, Path(td) / "missing.csv"])
+        ok("the newest answer wins and the conflict is reported",
+           out["merged"] == ["AAA", "DDD"] and out["unchanged"] == ["BBB"]
+           and out["conflicts"] == [{"ticker": "DDD", "kept": str(o2), "dropped": str(o1)}]
+           and out["files"] == {str(o1): 2, str(o2): 2})
+        after = (bench / "labels.csv").read_text().splitlines()
+        ok("labels.csv keeps its header and row order, only the answers change",
+           after[0] == before.splitlines()[0]
+           and [r.split(",")[0] for r in after] == [r.split(",")[0] for r in before.splitlines()]
+           and bn.read_bench_labels(bench) == {
+               "AAA": {"ticker": "AAA", "verdict": "FAIL"},
+               "BBB": {"ticker": "BBB", "verdict": "FAIL"},
+               "DDD": {"ticker": "DDD", "verdict": "FAIL"}})
+        ok("merged overlays are emptied to their header",
+           bn.read_label_rows(o1) == [] and bn.read_label_rows(o2) == []
+           and o1.read_text().startswith("ticker,scan_date,verdict"))
+        kept = (bench / "labels.csv").read_text()
+        o3 = _overlay(Path(td) / "o3.csv", [
+            {"ticker": "QQQ", "scan_date": date, "verdict": "PASS", "labelled_at": ""}])
+        o4 = _overlay(Path(td) / "o4.csv", [
+            {"ticker": "AAA", "scan_date": "1999-01-01", "verdict": "PASS", "labelled_at": ""}])
+        for o in (o3, o4):
+            try:
+                bn.merge_answers(bench, [o])
+                ok(f"{o.name} is refused", False)
+            except pl.HuntError:
+                pass
+        ok("a refused merge writes nothing",
+           (bench / "labels.csv").read_text() == kept and len(bn.read_label_rows(o3)) == 1)
+
+
+def test_bench_merge_command():
+    """§6.114: bench-merge takes the overlays on the command line."""
+    import json
+    cli = _cli()
+    if cli is None:
+        return
+    from src.stock_screener.hunt import bench as bn
+    b, _ = _bench_bundles()
+    with tempfile.TemporaryDirectory() as td:
+        bench = Path(td) / "bench"
+        labels = Path(td) / "labels.csv"
+        labels.write_text("ticker,verdict\nAAA,PASS-\nBBB,\n")
+        bn.add(bench, b, labels, source="test")
+        o = _overlay(Path(td) / "o.csv", [
+            {"ticker": "BBB", "scan_date": bn.session(b), "verdict": "PASS", "labelled_at": ""}])
+        rc = cli.main(["bench-merge", "--answers", str(o), "--bench", str(bench)])
+        ok("bench-merge folds the overlay in",
+           rc == 0 and bn.read_bench_labels(bench)["BBB"] == {"ticker": "BBB", "verdict": "PASS"})
 
 
 def test_review_images():
@@ -1052,12 +1206,6 @@ def test_review_images():
            got == ["AAA", "BBB"] and weekly.read_bytes()[:4] == b"\x89PNG"
            and daily.read_bytes()[:4] == b"\x89PNG"
            and json.loads(facts.read_text())["swings"][0]["label"] == "A")
-        diag_b = pl.diagnostics(b, pl.candidates(b, tier="B"))
-        sheets = charts.render_sheets(b, diag_b, d / "label_charts")
-        ok("a tier-B name gets a sheet of its own outside charts/",
-           [p.name for p in sheets] == ["sheet_001.png"]
-           and json.loads((d / "label_charts" / "sheets.json").read_text())
-           == {"sheet_001.png": ["ZZZ"]} and not (d / "charts").exists())
 
 
 if __name__ == "__main__":
@@ -1078,7 +1226,11 @@ if __name__ == "__main__":
     test_run_rules_review()
     test_rules_hash_and_scan_read()
     test_labels_and_score()
-    test_label_template_command()
+    test_payload_from_frame_matches_scan()
+    test_bench_add_and_draw()
+    test_bench_score_command()
+    test_bench_merge_answers()
+    test_bench_merge_command()
     test_review_images()
     test_report_builds()
     test_narrative_markdown()

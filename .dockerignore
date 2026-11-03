@@ -41,6 +41,8 @@
 !tests/cockpit/**
 !tests/vcp_labels.py
 !tests/fixtures/vcp_bench/**
+# The Hand Bench page labels this fixture's frames on the Pi; answers go to data/.
+!tests/fixtures/hand_bench/**
 
 # --- weekend-hunt pipeline: gated by deploy.sh, so it must be in the image, and the
 #     Weekend Hunt page reads hunt folders through pipeline/report. pipeline/report are

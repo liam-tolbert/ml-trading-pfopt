@@ -110,7 +110,8 @@ the discipline.
 | `sells.py` / `entries.py` | P1–P4 sell planner; armed-entry plans |
 | `refresh_job.py` / `sell_job.py` / `entry_job.py` | the three headless CLIs the timers invoke |
 | `runlog.py` | dated run logs, 14-day retention |
-| `app.py` + `pages/` | Streamlit surfaces (scan, SEPA Guide, Positions, Journal, Weekend Hunt) |
+| `app.py` + `pages/` | Streamlit surfaces (scan, SEPA Guide, Positions, Journal, Weekend Hunt, Hand Bench) |
+| `bench_view.py` | the Hand Bench page's reads and writes without Streamlit: the benchmark's names and answers, one frame read by today's detector, the answers overlay `data/cockpit/bench/answers.csv` (§6.114) |
 | `panels.py` | the Step-2 panel and its helpers, shared by `app.py` and the pages (pages MUST NOT import `app.py`) |
 | `hunt_view.py` / `hunt_request.py` | the Weekend Hunt page's reads without Streamlit: hunt folders under `data/cockpit/hunt/`, the PASS click-through order, the catalyst reads, add-to-watchlist; the request/status files the hunt PC's poller works from |
 
@@ -404,7 +405,8 @@ Constants and API facts that are expensive to rediscover. Change one only with a
   reason recorded. **Never-miss is the design rule:** C holds only what can't be a setup.
 - **No label gate (§6.110).** The 200 charts in `tests/vcp_labels.py` are a printed report
   (`test_vcp_benchmark_report`: tier split by label and the cost per chart, about 2.5 ms), not a
-  check. The check is the user's own judgment of real hunt charts (§12).
+  check. The check is the user's own judgment of real hunt charts, frozen with their frames in
+  `tests/fixtures/hand_bench/` and scored by `hunt bench-score` (§12, §6.113).
 - **Reads after the tier** — computed on the chosen legs, never changing the tier:
   `pivot_price` (the base top, internal: the app's pivot is `_entry_levels`'s); the **final area**
   (`swings.tight_area`: the longest run of the last 3–10 bars before any breakout whose range
@@ -567,16 +569,29 @@ source comments live. A new entry goes there, numbered after the last one.
   journal has about 20 more closed trades; then re-read it against the record. A change MUST
   come from a real trade that would have gone differently, or from a gap the journal shows.
 - **The detector and the rules reviewer are unmeasured (§6.109, §6.110).** Until they pass,
-  the user still checks every chart. The check, fixed before anyone looks: on the next hunt,
-  `hunt label-template --sample 40 --sample-b 20` (seeded by the hunt's date) writes 40
-  tier-A names plus 20 tier-B names (RS ≥ the floor) to one `labels.csv` with a `tier`
-  column; the user judges tier A from the report's sheets and tier B from `label_charts/` in
-  the hunt folder, then runs `hunt score`. Run it the same weekend: `--sample-b` reads the
-  scan, which goes stale after 3 days. Pass = verdict kappa ≥ 0.4 and missed PASS ≤ 15% of
-  the user's tier-A PASS names. `score`'s `pass_by_tier["B"]` counts the setups the detector
-  left in tier B (§6.111); it goes in the ledger beside the pass mark, not into it. Pass or
-  fail, the numbers go in the ledger, and no threshold changes without a new
-  pre-registration. Known before the check: on the 10-18 hunt the rules gave 37 `DQ:expanding`
+  the user still checks every chart. The check is the hand benchmark (§6.113):
+  - 200 names in `tests/fixtures/hand_bench/`, each frame frozen at its scan date. 91 have
+    a verdict (60 from 10-18, 31 from 10-23: 5 PASS, 27 PASS-, 59 FAIL); 109 wait in its
+    `labels.csv`. No row carries the form's eight answers yet.
+  - **Labelling (§6.114):** the cockpit's Hand Bench page, on the Pi or the laptop, draws each
+    frozen frame with today's detector and takes the verdict and the eight answers. It
+    writes `data/cockpit/bench/answers.csv`, never `labels.csv`. On the laptop,
+    `pull_scan.sh` fetches the Pi's copy as `answers.pi.csv`, `hunt bench-merge` folds both
+    into `labels.csv`, and the user commits. After the deploy that carries the merged
+    labels, the Pi's `answers.csv` is cleared by hand (`rm` under `data/cockpit/bench/`).
+    The matplotlib sheets in `data/cockpit/hunt/bench-draw-2026-10-{09,16,23}/charts/`
+    still exist for labelling by hand in `labels.csv`.
+  - Once they are labelled, `hunt bench-score` re-reads every frame with today's code and
+    scores the rules. Merge first: it reads `labels.csv` only. It also lists the user's
+    setups under today's tier: a setup outside tier A is one the hunt never reviews.
+  - Pass = verdict kappa ≥ 0.4 and missed PASS ≤ 15% of the user's PASS names. The user MUST
+    choose, before the first score, whether a setup (PASS or PASS-, `score`'s `setup`
+    block) counts in its place, or the check is inconclusive under 8 PASS.
+  - Pass or fail, the numbers go in the ledger. No threshold changes without a new
+    pre-registration, and every later change is re-scored on the same 200.
+  - The weekly `label-template` sample is parked on `park/label-template` (§6.111).
+
+  Known before the check: on the 10-18 hunt the rules gave 37 `DQ:expanding`
   (Claude 12), many on ~4% swings, and `needs_check` on 115 of 136 names, too many to be a
   useful list. The Claude reviewer (§6.106) stays behind `--reviewer claude` for comparison.
 - **The catalyst read is unscored (§6.104).** Every PASS name now carries a category, a
@@ -630,7 +645,7 @@ source comments live. A new entry goes there, numbered after the last one.
 - **Vendored rules:** `minervini_screener/` — `screening/{phase_indicators,signal_engine,benchmark,indicators}.py`; `LICENSE`, `PROVENANCE.md`. That is the whole package (what was deleted and why: `PROVENANCE.md`).
 - **Test fixture:** `backtest_daily/` — `providers.py`, `fundamentals_adapter.py`, `synthetic_provider.py`: the seeded synthetic market `tests/cockpit/_common.py` builds its prices from. The backtest simulator that lived here was removed (§6.102) and is parked on branch `park/backtest-daily`; its findings are `HANDOFF_HISTORY.md` §1.
 - **Cockpit:** `cockpit/` — see the module map in §6. Deployment in `deploy/` (`deploy.sh`, `install-units.sh`, `units/`, `PI_SETUP.md`).
-- **Weekend hunt:** `hunt/` — deterministic Step-3 review pipeline (`pipeline`, `report`, `news`, `reviewer`; `charts` and the CLI stay off the Pi); `reviewer` answers a fixed form per ticker from the detector's numbers (`cockpit/base_read.py`, §6.109; Claude's answers stay behind `--reviewer claude`, §6.106) and code decides the verdict; the `/weekend-hunt` skill reads the catalysts and writes the narrative. `scripts/hunt/` (repo root) holds the PC side (§8): `weekend_hunt.ps1` (one run), `hunt.sh` (the env wrapper), `pull_scan.sh` / `push_result.sh` (scan down, result up), `hunt_poller.ps1` + `pi_request.sh` (requests), `register_task.ps1` + `hidden.vbs` (the tasks and their windowless launch), and the unattended review's prompt and allowlist. The cockpit's `pages/4_Weekend_Hunt.py` reviews a pushed run.
+- **Weekend hunt:** `hunt/` — deterministic Step-3 review pipeline (`pipeline`, `report`, `news`, `reviewer`; `charts` and the CLI stay off the Pi); `reviewer` answers a fixed form per ticker from the detector's numbers (`cockpit/base_read.py`, §6.109; Claude's answers stay behind `--reviewer claude`, §6.106) and code decides the verdict; the `/weekend-hunt` skill reads the catalysts and writes the narrative. `bench` keeps the hand benchmark (`tests/fixtures/hand_bench/`, §6.113; the CLI's `bench-add`, `bench-draw`, `bench-score`, `bench-merge`), and `pipeline.payload_from_frame` re-reads a frozen frame with the scan's own steps. Saved scans for it sit in `data/cockpit/scans/` (not in git); the Hand Bench page's answers in `data/cockpit/bench/` (not in git, §6.114). `scripts/hunt/` (repo root) holds the PC side (§8): `weekend_hunt.ps1` (one run), `hunt.sh` (the env wrapper), `pull_scan.sh` / `push_result.sh` (scan down, result up), `hunt_poller.ps1` + `pi_request.sh` (requests), `register_task.ps1` + `hidden.vbs` (the tasks and their windowless launch), and the unattended review's prompt and allowlist. The cockpit's `pages/4_Weekend_Hunt.py` reviews a pushed run; `pages/5_Hand_Bench.py` (with `cockpit/bench_view.py`) labels the benchmark.
 - **Method:** `SEPA_METHODOLOGY.md` — the books' rules for sessions, with a rule-to-code map (§9 of that file) and the deviations; `minervini_sepa_system.md` is the user-facing guide the app renders. A rule change updates both, plus the ledger in `HANDOFF_HISTORY.md`.
 - **History:** `HANDOFF_HISTORY.md` — the research record (§1, §3, §5), the change ledger (§11) and parked ideas.
 - **Tests:** `tests/test_cockpit.py` (runner) + `tests/cockpit/` · `tests/test_hunt.py` · `tests/test_momentum_lib.py`. Run as plain scripts. **Only the first two gate** — the parked-track suite runs in neither CI nor `deploy.sh`.

@@ -6,8 +6,11 @@
     python -m src.stock_screener.hunt review-charts [--limit N] [--date ...]
     python -m src.stock_screener.hunt review [--reviewer rules|claude] [--model M] [--effort E]
                                              [--votes 3] [--jobs 4]
-    python -m src.stock_screener.hunt label-template [--sample N] [--sample-b N] [--seed S]
-                                                     [--date ...]
+    python -m src.stock_screener.hunt bench-add --scan SCAN.pkl --labels LABELS.csv [--skip-known]
+    python -m src.stock_screener.hunt bench-draw --scan SCAN.pkl [--scan ...] --per-scan N
+                                                 [--seed S] --date NAME
+    python -m src.stock_screener.hunt bench-score [--date NAME]
+    python -m src.stock_screener.hunt bench-merge [--answers FILE ...]
     python -m src.stock_screener.hunt score --labels MINE.csv [--against THEIRS.csv] [--date ...]
     python -m src.stock_screener.hunt compare --date A --against B
     python -m src.stock_screener.hunt append-verdicts --file BATCH.csv [--date ...]
@@ -20,9 +23,15 @@ Run from the repo root inside the ml-trading env; scripts/hunt/hunt.sh does both
 State lands in data/cockpit/hunt/<date>/ — diagnostics.csv, meta.json,
 charts/sheet_NNN.png, review/ (each ticker's two review charts and facts, every answer
 in votes.jsonl, the combined answers in form.csv), news/<ticker>.json, verdicts.csv,
-narrative.md and catalyst.json (the last two written by the skill), report.html,
-labels.csv and label_charts/ (the hand-label sample and its tier-B sheets).
+narrative.md and catalyst.json (the last two written by the skill), report.html.
 `report` also mirrors report.html and the sheets to docs/hunt/<date>/, the deliverable.
+
+The bench-* commands keep the hand-label benchmark (hunt/bench.py): the user's verdicts on
+past charts with each chart's frame frozen in tests/fixtures/hand_bench/. `bench-score`
+re-reads every frame with the current detector and rules and scores them against those
+verdicts. Saved scans are read whatever their age. The cockpit's Hand Bench page writes
+answers to data/cockpit/bench/answers.csv (and pull_scan.sh fetches the Pi's as
+answers.pi.csv); `bench-merge` folds them into labels.csv before the commit.
 
 `review` answers each chart's form from the detector's numbers. With `--reviewer claude`
 it calls the Claude Code CLI once per answer instead, from the images `review-charts`
@@ -45,10 +54,9 @@ if str(_ROOT) not in sys.path:
 
 import pandas as pd
 
+from src.stock_screener.hunt import bench as bn
 from src.stock_screener.hunt import pipeline as pl
 from src.stock_screener.hunt import reviewer as rv
-
-LABEL_CHARTS = "label_charts"     # the tier-B label sample's sheets
 
 
 def _load_state(args):
@@ -159,31 +167,60 @@ def _update_meta(d: Path, fields: dict) -> None:
     path.write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
 
 
-def cmd_label_template(args) -> int:
-    d, diag = _load_state(args)
-    out = d / "labels.csv"
-    if out.exists():
-        raise pl.HuntError(f"{out} already exists; it is never overwritten.")
-    bundle, cand_b = None, pd.DataFrame(columns=["ticker"])
-    if args.sample_b > 0:
-        bundle = pl.load_scan()
-        meta_path = d / "meta.json"
-        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-        cand_b = pl.candidates(bundle, min_rs=meta.get("min_rs") or pl.MIN_RS, tier="B")
-    rows = rv.label_rows(list(diag["ticker"]), list(cand_b["ticker"]), args.sample,
-                         args.sample_b, args.seed or d.name)
-    picked_b = {t for t, tier in rows if tier == "B"}
-    summary = {"labels": str(out), "tickers": len(rows),
-               "tier_a": len(rows) - len(picked_b), "tier_b": len(picked_b)}
-    if picked_b:
-        from src.stock_screener.hunt.charts import render_sheets
-        diag_b = pl.diagnostics(bundle, cand_b[cand_b["ticker"].isin(picked_b)],
-                                equity=pl.load_equity())
-        # Its own folder: render_sheets numbers from sheet_001 and would overwrite charts/.
-        render_sheets(bundle, diag_b, d / LABEL_CHARTS)
-        summary["tier_b_sheets"] = str(d / LABEL_CHARTS)
-    rv.write_label_template(out, rows)
-    print(json.dumps(summary, indent=2))
+def cmd_bench_add(args) -> int:
+    bundle = pl.load_scan(Path(args.scan), max_age_days=None)
+    labels = Path(args.labels)
+    listed = set(rv.read_labels(labels))
+    added = bn.add(Path(args.bench), bundle, labels, source=labels.as_posix(),
+                   skip_known=args.skip_known)
+    print(json.dumps({"added": len(added), "skipped": sorted(listed - set(added)),
+                      "scan_date": bn.session(bundle), "bench": args.bench}, indent=2))
+    return 0
+
+
+def cmd_bench_draw(args) -> int:
+    from src.stock_screener.hunt.charts import render_sheets
+    d = pl.hunt_dir(args.date)
+    bundles = [pl.load_scan(Path(s), max_age_days=None) for s in args.scan]
+    drawn, payloads, pools = bn.draw(Path(args.bench), bundles, args.per_scan,
+                                     args.seed or d.name, source=f"bench-draw {d.name}")
+    bundle = bn.bundle_of(drawn, payloads)
+    diag = pl.diagnostics(bundle, drawn).assign(scan_date=list(drawn["scan_date"]))
+    diag.to_csv(d / "diagnostics.csv", index=False)
+    render_sheets(bundle, diag, d / "charts")
+    print(json.dumps({"pools": pools, "drawn": drawn.groupby("scan_date").size().to_dict(),
+                      "sheets": str(d / "charts"),
+                      "labels": str(Path(args.bench) / "labels.csv")}, indent=2))
+    return 0
+
+
+def cmd_bench_score(args) -> int:
+    d = pl.hunt_dir(args.date or f"bench-{pd.Timestamp.today():%Y-%m-%d}")
+    if (d / "verdicts.csv").exists():
+        raise pl.HuntError(f"{d} already holds a review; name a new --date.")
+    bench = Path(args.bench)
+    cand, payloads = bn.rebuild(bench)
+    diag = pl.diagnostics(bn.bundle_of(cand, payloads), cand)
+    diag.to_csv(d / "diagnostics.csv", index=False)
+    _update_meta(d, {"review": {"reviewer": "rules", "rules": rv.rules_hash(),
+                                "table_version": rv.TABLE_VERSION, "bench": str(bench)}})
+    rv.run_rules_review(d, diag, payloads, log=lambda m: print(m, file=sys.stderr))
+    mine = bn.read_bench_labels(bench)
+    out = {"rules": rv.rules_hash(), "names": len(cand),
+           "labelled": sum("verdict" in r for r in mine.values()),
+           "tiers_now": cand["tier"].value_counts().to_dict(),
+           "setups_by_tier_now": bn.setups_by_tier(mine, cand),
+           **rv.score(mine, bn.reviewer_answers(d))}
+    (d / "bench_score.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_bench_merge(args) -> int:
+    paths = ([Path(p) for p in args.answers] if args.answers
+             else [pl.CACHE_DIR / "bench" / f for f in bn.OVERLAY_FILES])
+    out = bn.merge_answers(Path(args.bench), paths)
+    print(json.dumps(out, indent=2))
     return 0
 
 
@@ -280,16 +317,27 @@ def main(argv=None) -> int:
     p.add_argument("--effort", default=rv.REVIEW_EFFORT)
     p.add_argument("--votes", type=int, default=rv.REVIEW_VOTES)
     p.add_argument("--jobs", type=int, default=4, help="calls running at once")
-    p = sub.add_parser("label-template"); common(p)
-    p.add_argument("--sample", type=int, default=0,
-                   help="label only this many candidates, picked at random (default: all)")
-    p.add_argument("--sample-b", type=int, default=0,
-                   help="also label this many tier-B names, with sheets in label_charts/ "
-                        "(needs the hunt's scan; default: none)")
-    p.add_argument("--seed", default=None,
-                   help="what picks the sample (default: the hunt's date)")
+    p = sub.add_parser("bench-add")
+    p.add_argument("--scan", required=True, help="the saved scan the labelled names came from")
+    p.add_argument("--labels", required=True, help="a labels file to add, answered or blank")
+    p.add_argument("--skip-known", action="store_true",
+                   help="leave out names already in the benchmark instead of refusing")
+    p.add_argument("--bench", default=str(bn.BENCH_DIR))
+    p = sub.add_parser("bench-draw"); common(p)
+    p.add_argument("--scan", action="append", required=True,
+                   help="a saved scan to draw from; repeat for several weeks")
+    p.add_argument("--per-scan", type=int, required=True)
+    p.add_argument("--seed", default=None, help="what picks the names (default: --date)")
+    p.add_argument("--bench", default=str(bn.BENCH_DIR))
+    p = sub.add_parser("bench-score"); common(p)
+    p.add_argument("--bench", default=str(bn.BENCH_DIR))
+    p = sub.add_parser("bench-merge")
+    p.add_argument("--answers", action="append", default=None,
+                   help="an overlay the Hand Bench page wrote; repeat for several "
+                        "(default: data/cockpit/bench/answers.csv and answers.pi.csv)")
+    p.add_argument("--bench", default=str(bn.BENCH_DIR))
     p = sub.add_parser("score"); common(p)
-    p.add_argument("--labels", required=True, help="your answers (from label-template)")
+    p.add_argument("--labels", required=True, help="your answers")
     p.add_argument("--against", default=None,
                    help="answers to score (default: the review's form.csv)")
     p = sub.add_parser("compare")
@@ -309,7 +357,9 @@ def main(argv=None) -> int:
     try:
         return {"status": cmd_status, "candidates": cmd_candidates, "charts": cmd_charts,
                 "review-charts": cmd_review_charts, "review": cmd_review,
-                "label-template": cmd_label_template, "score": cmd_score,
+                "bench-add": cmd_bench_add, "bench-draw": cmd_bench_draw,
+                "bench-score": cmd_bench_score, "bench-merge": cmd_bench_merge,
+                "score": cmd_score,
                 "compare": cmd_compare,
                 "append-verdicts": cmd_append, "validate-verdicts": cmd_validate,
                 "gates": cmd_gates, "news": cmd_news, "report": cmd_report}[args.cmd](args)

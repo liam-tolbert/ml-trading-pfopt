@@ -78,8 +78,12 @@ def _add_marks(fig: go.Figure, d: pd.DataFrame, marks: list) -> None:
 def build_chart(ticker: str, df: pd.DataFrame, vcp: Optional[dict] = None,
                 levels: Optional[dict] = None, show_overlays: bool = True,
                 weekly: bool = False, lookback_days: Optional[int] = None,
-                show_bollinger: bool = False, marks: Optional[list] = None) -> go.Figure:
+                show_bollinger: bool = False, marks: Optional[list] = None,
+                leg_lines: bool = False) -> go.Figure:
     """Return a 3-row Plotly figure: candlestick + SMAs (top), volume, RMV (bottom).
+
+    ``leg_lines`` draws each contraction as a peak-to-trough line with its depth at the
+    trough, the way the hunt's review sheets draw them.
 
     ``marks`` are Step-3 chart markers, ``{"date", "pane": "price"|"volume", "text",
     "symbol", "color"}``: a price mark sits under that bar's low, a volume mark on top of
@@ -180,6 +184,20 @@ def build_chart(ticker: str, df: pd.DataFrame, vcp: Optional[dict] = None,
                         name=f"Contraction {c.get('number', '')}".strip(),
                         hoverinfo="text", hovertext=_contraction_hover(c),
                         showlegend=False), row=1, col=1)
+                # The line's ends MUST sit on plotted bars: the rangebreaks hide any other
+                # date, and a weekly bar carries its week's Friday. A leg whose trough is
+                # before the window is not drawn; one whose peak is starts at the first bar.
+                if leg_lines and c["trough_date"] >= d.index[0]:
+                    x0, x1 = (d.index[min(d.index.searchsorted(c[k]), len(d) - 1)]
+                              for k in ("peak_date", "trough_date"))
+                    fig.add_trace(go.Scatter(
+                        x=[x0, x1], y=[c["peak_price"], c["trough_price"]],
+                        mode="lines+markers+text",
+                        text=["", f"{c['drawdown_pct']:.0f}%"],
+                        textposition="bottom center", textfont=dict(size=10),
+                        line=dict(color="black", width=1.6),
+                        marker=dict(size=5, color="black"),
+                        hoverinfo="skip", showlegend=False), row=1, col=1)
             except Exception:
                 pass
 

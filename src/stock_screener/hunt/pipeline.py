@@ -77,11 +77,13 @@ class ScanBundle:
 
 
 # --------------------------------------------------------------------------- #
-def load_scan(path: Optional[Path] = None) -> ScanBundle:
+def load_scan(path: Optional[Path] = None,
+              max_age_days: Optional[float] = MAX_SCAN_AGE_DAYS) -> ScanBundle:
     """Load the persisted last scan from ``path`` (default: the cockpit's last-scan pickle).
 
     Raises HuntError when the file is missing, has the wrong shape or version, or is
-    older than ``MAX_SCAN_AGE_DAYS``."""
+    older than ``max_age_days``. None skips the age check: a saved past scan is read
+    as of its own session."""
     path = Path(path) if path else _LAST_SCAN_PKL
     if not path.exists():
         raise HuntError(f"{path} not found — run a scan from the cockpit first "
@@ -94,8 +96,8 @@ def load_scan(path: Optional[Path] = None) -> ScanBundle:
     bundle = ScanBundle(d["result"], float(d.get("completed_wall") or 0.0),
                         tuple(d.get("key") or ()))
     age_days = (_dt.datetime.now().timestamp() - bundle.completed_wall) / 86400.0
-    if age_days > MAX_SCAN_AGE_DAYS:
-        raise HuntError(f"scan is {age_days:.1f} days old (> {MAX_SCAN_AGE_DAYS:.0f}) — "
+    if max_age_days is not None and age_days > max_age_days:
+        raise HuntError(f"scan is {age_days:.1f} days old (> {max_age_days:.0f}) — "
                         "refresh it from the cockpit before hunting.")
     return bundle
 
@@ -116,11 +118,56 @@ def status(bundle: ScanBundle) -> dict:
     }
 
 
-def candidates(bundle: ScanBundle, min_rs: int = MIN_RS, tier: str = "A") -> pd.DataFrame:
-    """Rows of ``tier`` with ``rs >= min_rs``, in scan order (tier, quality, fund, rs)."""
+def candidates(bundle: ScanBundle, min_rs: int = MIN_RS) -> pd.DataFrame:
+    """Tier-A rows with ``rs >= min_rs``, in scan order (tier, quality, fund, rs)."""
     cand = bundle.result.candidates
-    out = cand[(cand["tier"] == tier) & (cand["rs"] >= min_rs)].reset_index(drop=True)
+    out = cand[(cand["tier"] == "A") & (cand["rs"] >= min_rs)].reset_index(drop=True)
     return out
+
+
+def payload_from_frame(t: str, df: pd.DataFrame, rs: int,
+                       old: Optional[dict] = None) -> tuple:
+    """``(row, payload)`` for ``t`` as the current detector reads ``df``, a frame cut at
+    the session being judged. The steps are the scan's own (``scan.screen_universe``),
+    so ``tier``, ``vcp`` and ``levels`` come out as a scan on that day would give them.
+
+    ``old`` is that day's scan payload, when there is one: its fundamentals, earnings,
+    reaction and Bollinger reads are kept. Without it they are None and F is 0. ``depth``
+    and ``depth_vs_spy`` are always None, because they need SPY's frame. Neither the tier
+    nor the rules verdict reads them. Raises HuntError when ``df`` has under 200 bars."""
+    from src.stock_screener.cockpit import scan as sc
+    from src.stock_screener.cockpit.advisories import book_tightening, volume_dryup
+    chain = sc.template_chain(df)
+    if chain is None:
+        raise HuntError(f"{t}: {len(df)} bars, the trend template needs 200.")
+    tmpl, phase_info = chain
+    old = old or {}
+    cp = float(df["Close"].iloc[-1])
+    v = sc.detect_vcp(df, cp, phase_info)
+    cons = v.get("contractions") or []
+    breakout = sc.detect_breakout_prior_high(df, cp, phase_info, v)
+    stop = sc.calculate_stop_loss(df, cp, phase_info, phase_info.get("phase", 2))
+    levels = {**(old.get("levels") or {}), **sc._entry_levels(cp, breakout, stop, phase_info),
+              "rmv": sc._rmv_display(df, v)}
+    dryup = volume_dryup(df, cons)
+    payload = {**old, "df": df, "phase_info": phase_info, "vcp": v, "breakout": breakout,
+               "levels": levels, "template": tmpl, "rs": rs, "dryup": dryup,
+               "book_tightening": book_tightening(cons, v.get("base_length_weeks")),
+               "depth": None}
+    for k in ("fundamentals", "step2", "earnings_in", "reaction"):
+        payload.setdefault(k, None)
+    row = {"ticker": t, "tier": v.get("tier", "B"), "rs": rs,
+           "vcp": bool(v.get("is_vcp")),
+           "num_contractions": int(v.get("contraction_count", 0) or 0),
+           "vcp_quality": round(float(v.get("vcp_quality", 0) or 0), 0),
+           "fund_score": int((payload["step2"] or {}).get("score", 0)),
+           "depth_vs_spy": None, "dryup_ratio": (dryup or {}).get("avg_ratio"),
+           "breakout_today": levels["breakout_today"],
+           "vol_confirmed": levels["volume_confirmed"],
+           "pivot": round(levels["pivot"], 2), "stop": round(levels["stop"], 2),
+           "target": round(levels["target"], 2), "day_range": v.get("median_tr_pct"),
+           "earnings_in": payload["earnings_in"]}
+    return row, payload
 
 
 # --------------------------------------------------------------------------- #

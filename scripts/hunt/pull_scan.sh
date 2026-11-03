@@ -46,4 +46,15 @@ else
     rm -f "$DEST/account.json" "$DEST/account.json.incoming"
     echo "pull_scan.sh: the Pi has no account.json; full positions are unknown this run"
 fi
+# Answers given on the Pi's Hand Bench page. `hunt bench-merge` folds them into the
+# benchmark; the Pi's copy stays until the user clears it after the deploy that carries
+# the merged labels.
+mkdir -p "$DEST/bench"
+if scp -q "${SSH_OPTS[@]}" "$PI:$REMOTE/bench/answers.csv" "$DEST/bench/answers.pi.csv.incoming" 2>/dev/null; then
+    mv -f "$DEST/bench/answers.pi.csv.incoming" "$DEST/bench/answers.pi.csv"
+    echo "pull_scan.sh: pulled bench/answers.csv"
+else
+    rm -f "$DEST/bench/answers.pi.csv" "$DEST/bench/answers.pi.csv.incoming"
+    echo "pull_scan.sh: the Pi has no bench answers"
+fi
 echo "pull_scan.sh: pulled ${FILES[*]} from $PI"

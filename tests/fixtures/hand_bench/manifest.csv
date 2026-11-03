@@ -1,0 +1,201 @@
+ticker,scan_date,rs,source
+CAKE,2026-10-16,96,data/cockpit/hunt/2026-10-18/labels.csv
+SLDE,2026-10-16,93,data/cockpit/hunt/2026-10-18/labels.csv
+ZBRA,2026-10-16,91,data/cockpit/hunt/2026-10-18/labels.csv
+WST,2026-10-16,86,data/cockpit/hunt/2026-10-18/labels.csv
+FDBC,2026-10-16,86,data/cockpit/hunt/2026-10-18/labels.csv
+MSFT,2026-10-16,82,data/cockpit/hunt/2026-10-18/labels.csv
+CRCT,2026-10-16,91,data/cockpit/hunt/2026-10-18/labels.csv
+LOCO,2026-10-16,86,data/cockpit/hunt/2026-10-18/labels.csv
+ANF,2026-10-16,96,data/cockpit/hunt/2026-10-18/labels.csv
+BAP,2026-10-16,83,data/cockpit/hunt/2026-10-18/labels.csv
+HHS,2026-10-16,94,data/cockpit/hunt/2026-10-18/labels.csv
+PM,2026-10-16,82,data/cockpit/hunt/2026-10-18/labels.csv
+ICCC,2026-10-16,87,data/cockpit/hunt/2026-10-18/labels.csv
+EZPW,2026-10-16,86,data/cockpit/hunt/2026-10-18/labels.csv
+WKC,2026-10-16,86,data/cockpit/hunt/2026-10-18/labels.csv
+BVFL,2026-10-16,76,data/cockpit/hunt/2026-10-18/labels.csv
+OVBC,2026-10-16,72,data/cockpit/hunt/2026-10-18/labels.csv
+GNE,2026-10-16,78,data/cockpit/hunt/2026-10-18/labels.csv
+ECPG,2026-10-16,94,data/cockpit/hunt/2026-10-18/labels.csv
+MD,2026-10-16,84,data/cockpit/hunt/2026-10-18/labels.csv
+FFIV,2026-10-16,87,data/cockpit/hunt/2026-10-18/labels.csv
+PBI,2026-10-16,86,data/cockpit/hunt/2026-10-18/labels.csv
+LAUR,2026-10-16,75,data/cockpit/hunt/2026-10-18/labels.csv
+LNG,2026-10-16,82,data/cockpit/hunt/2026-10-18/labels.csv
+EBAY,2026-10-16,78,data/cockpit/hunt/2026-10-18/labels.csv
+TTC,2026-10-16,76,data/cockpit/hunt/2026-10-18/labels.csv
+UTMD,2026-10-16,75,data/cockpit/hunt/2026-10-18/labels.csv
+MTDR,2026-10-16,81,data/cockpit/hunt/2026-10-18/labels.csv
+CRVL,2026-10-16,85,data/cockpit/hunt/2026-10-18/labels.csv
+DOCU,2026-10-16,90,data/cockpit/hunt/2026-10-18/labels.csv
+USFD,2026-10-16,76,data/cockpit/hunt/2026-10-18/labels.csv
+PD,2026-10-16,95,data/cockpit/hunt/2026-10-18/labels.csv
+KRT,2026-10-16,97,data/cockpit/hunt/2026-10-18/labels.csv
+AII,2026-10-16,91,data/cockpit/hunt/2026-10-18/labels.csv
+EXFY,2026-10-16,96,data/cockpit/hunt/2026-10-18/labels.csv
+PRCH,2026-10-16,94,data/cockpit/hunt/2026-10-18/labels.csv
+CNQ,2026-10-16,92,data/cockpit/hunt/2026-10-18/labels.csv
+RVTY,2026-10-16,93,data/cockpit/hunt/2026-10-18/labels.csv
+IOVA,2026-10-16,98,data/cockpit/hunt/2026-10-18/labels.csv
+VRNS,2026-10-16,85,data/cockpit/hunt/2026-10-18/labels.csv
+FIGS,2026-10-16,96,data/cockpit/hunt/2026-10-18/labels.csv
+NSIT,2026-10-16,95,data/cockpit/hunt/2026-10-18/labels.csv
+ZETA,2026-10-16,94,data/cockpit/hunt/2026-10-18/labels.csv
+CROX,2026-10-16,80,data/cockpit/hunt/2026-10-18/labels.csv
+MET,2026-10-16,82,data/cockpit/hunt/2026-10-18/labels.csv
+IQV,2026-10-16,88,data/cockpit/hunt/2026-10-18/labels.csv
+VSTS,2026-10-16,94,data/cockpit/hunt/2026-10-18/labels.csv
+WELL,2026-10-16,74,data/cockpit/hunt/2026-10-18/labels.csv
+RNG,2026-10-16,98,data/cockpit/hunt/2026-10-18/labels.csv
+GTLB,2026-10-16,95,data/cockpit/hunt/2026-10-18/labels.csv
+AVPT,2026-10-16,75,data/cockpit/hunt/2026-10-18/labels.csv
+ASC,2026-10-16,92,data/cockpit/hunt/2026-10-18/labels.csv
+PCB,2026-10-16,77,data/cockpit/hunt/2026-10-18/labels.csv
+XOM,2026-10-16,89,data/cockpit/hunt/2026-10-18/labels.csv
+NWSA,2026-10-16,71,data/cockpit/hunt/2026-10-18/labels.csv
+CBLL,2026-10-16,91,data/cockpit/hunt/2026-10-18/labels.csv
+PSX,2026-10-16,97,data/cockpit/hunt/2026-10-18/labels.csv
+IBTA,2026-10-16,94,data/cockpit/hunt/2026-10-18/labels.csv
+TD,2026-10-16,81,data/cockpit/hunt/2026-10-18/labels.csv
+FTRE,2026-10-16,95,data/cockpit/hunt/2026-10-18/labels.csv
+BCAL,2026-10-23,77,data/cockpit/hunt/2026-10-23/labels.csv
+MG,2026-10-23,93,data/cockpit/hunt/2026-10-23/labels.csv
+CNK,2026-10-23,90,data/cockpit/hunt/2026-10-23/labels.csv
+FMAO,2026-10-23,89,data/cockpit/hunt/2026-10-23/labels.csv
+HVT,2026-10-23,85,data/cockpit/hunt/2026-10-23/labels.csv
+RBKB,2026-10-23,85,data/cockpit/hunt/2026-10-23/labels.csv
+HALO,2026-10-23,95,data/cockpit/hunt/2026-10-23/labels.csv
+CVX,2026-10-23,89,data/cockpit/hunt/2026-10-23/labels.csv
+PBHC,2026-10-23,73,data/cockpit/hunt/2026-10-23/labels.csv
+BSVN,2026-10-23,86,data/cockpit/hunt/2026-10-23/labels.csv
+LQDT,2026-10-23,89,data/cockpit/hunt/2026-10-23/labels.csv
+ABM,2026-10-23,79,data/cockpit/hunt/2026-10-23/labels.csv
+BVS,2026-10-23,93,data/cockpit/hunt/2026-10-23/labels.csv
+INFU,2026-10-23,92,data/cockpit/hunt/2026-10-23/labels.csv
+BWFG,2026-10-23,85,data/cockpit/hunt/2026-10-23/labels.csv
+BP,2026-10-23,87,data/cockpit/hunt/2026-10-23/labels.csv
+NATL,2026-10-23,70,data/cockpit/hunt/2026-10-23/labels.csv
+BDL,2026-10-23,91,data/cockpit/hunt/2026-10-23/labels.csv
+BRCC,2026-10-23,99,data/cockpit/hunt/2026-10-23/labels.csv
+OXY,2026-10-23,86,data/cockpit/hunt/2026-10-23/labels.csv
+IOSP,2026-10-23,82,data/cockpit/hunt/2026-10-23/labels.csv
+IMAX,2026-10-23,90,data/cockpit/hunt/2026-10-23/labels.csv
+CBNK,2026-10-23,85,data/cockpit/hunt/2026-10-23/labels.csv
+CHRD,2026-10-23,91,data/cockpit/hunt/2026-10-23/labels.csv
+FCAP,2026-10-23,79,data/cockpit/hunt/2026-10-23/labels.csv
+RPAY,2026-10-23,70,data/cockpit/hunt/2026-10-23/labels.csv
+OPRT,2026-10-23,94,data/cockpit/hunt/2026-10-23/labels.csv
+PBR,2026-10-23,95,data/cockpit/hunt/2026-10-23/labels.csv
+EXEL,2026-10-23,90,data/cockpit/hunt/2026-10-23/labels.csv
+CRL,2026-10-23,95,data/cockpit/hunt/2026-10-23/labels.csv
+SI,2026-10-23,83,data/cockpit/hunt/2026-10-23/labels.csv
+THC,2026-10-23,85,bench-draw bench-draw-2026-10-23
+DMLP,2026-10-23,84,bench-draw bench-draw-2026-10-23
+CVLT,2026-10-23,86,bench-draw bench-draw-2026-10-23
+UFCS,2026-10-23,91,bench-draw bench-draw-2026-10-23
+HOG,2026-10-23,82,bench-draw bench-draw-2026-10-23
+DINO,2026-10-23,97,bench-draw bench-draw-2026-10-23
+MUR,2026-10-23,87,bench-draw bench-draw-2026-10-23
+EXPD,2026-10-23,87,bench-draw bench-draw-2026-10-23
+AVBC,2026-10-23,81,bench-draw bench-draw-2026-10-23
+SU,2026-10-16,93,bench-draw bench-draw-2026-10-16
+FRHC,2026-10-16,80,bench-draw bench-draw-2026-10-16
+BIIB,2026-10-16,89,bench-draw bench-draw-2026-10-16
+ABBV,2026-10-16,85,bench-draw bench-draw-2026-10-16
+IFF,2026-10-16,85,bench-draw bench-draw-2026-10-16
+KDP,2026-10-16,84,bench-draw bench-draw-2026-10-16
+KRP,2026-10-16,85,bench-draw bench-draw-2026-10-16
+EHC,2026-10-16,77,bench-draw bench-draw-2026-10-16
+PSO,2026-10-16,84,bench-draw bench-draw-2026-10-16
+URBN,2026-10-16,81,bench-draw bench-draw-2026-10-16
+MSGM,2026-10-16,94,bench-draw bench-draw-2026-10-16
+LIND,2026-10-16,96,bench-draw bench-draw-2026-10-16
+CLH,2026-10-16,75,bench-draw bench-draw-2026-10-16
+AMPL,2026-10-16,94,bench-draw bench-draw-2026-10-16
+SGC,2026-10-16,82,bench-draw bench-draw-2026-10-16
+AMN,2026-10-16,96,bench-draw bench-draw-2026-10-16
+AAPL,2026-10-16,83,bench-draw bench-draw-2026-10-16
+ACCO,2026-10-16,83,bench-draw bench-draw-2026-10-16
+PLUS,2026-10-16,72,bench-draw bench-draw-2026-10-16
+LTC,2026-10-16,77,bench-draw bench-draw-2026-10-16
+DHX,2026-10-16,96,bench-draw bench-draw-2026-10-16
+FOSL,2026-10-16,95,bench-draw bench-draw-2026-10-16
+MO,2026-10-16,77,bench-draw bench-draw-2026-10-16
+HRTG,2026-10-16,89,bench-draw bench-draw-2026-10-16
+PAYC,2026-10-16,95,bench-draw bench-draw-2026-10-16
+FLXS,2026-10-16,95,bench-draw bench-draw-2026-10-16
+BLMN,2026-10-16,86,bench-draw bench-draw-2026-10-16
+TALO,2026-10-16,92,bench-draw bench-draw-2026-10-16
+RS,2026-10-16,84,bench-draw bench-draw-2026-10-16
+JAKK,2026-10-16,89,bench-draw bench-draw-2026-10-16
+DKL,2026-10-16,82,bench-draw bench-draw-2026-10-16
+COKE,2026-10-16,87,bench-draw bench-draw-2026-10-16
+CLMT,2026-10-16,97,bench-draw bench-draw-2026-10-16
+VEEV,2026-10-16,93,bench-draw bench-draw-2026-10-16
+CCNE,2026-10-16,78,bench-draw bench-draw-2026-10-16
+JRSH,2026-10-16,96,bench-draw bench-draw-2026-10-16
+EPC,2026-10-16,83,bench-draw bench-draw-2026-10-16
+PBF,2026-10-16,98,bench-draw bench-draw-2026-10-16
+JILL,2026-10-16,95,bench-draw bench-draw-2026-10-16
+WSM,2026-10-16,82,bench-draw bench-draw-2026-10-16
+DAVE,2026-10-16,89,bench-draw bench-draw-2026-10-16
+PEBK,2026-10-16,78,bench-draw bench-draw-2026-10-16
+PARR,2026-10-16,95,bench-draw bench-draw-2026-10-16
+WEYS,2026-10-16,94,bench-draw bench-draw-2026-10-16
+OSCR,2026-10-16,93,bench-draw bench-draw-2026-10-16
+CMTV,2026-10-16,89,bench-draw bench-draw-2026-10-16
+DK,2026-10-16,97,bench-draw bench-draw-2026-10-16
+MGLD,2026-10-16,96,bench-draw bench-draw-2026-10-16
+AMRX,2026-10-16,91,bench-draw bench-draw-2026-10-16
+BAX,2026-10-16,81,bench-draw bench-draw-2026-10-16
+RLYB,2026-10-09,97,bench-draw bench-draw-2026-10-09
+ANET,2026-10-09,88,bench-draw bench-draw-2026-10-09
+CBRL,2026-10-09,91,bench-draw bench-draw-2026-10-09
+E,2026-10-09,85,bench-draw bench-draw-2026-10-09
+HSTM,2026-10-09,86,bench-draw bench-draw-2026-10-09
+BWIN,2026-10-09,81,bench-draw bench-draw-2026-10-09
+RDVT,2026-10-09,92,bench-draw bench-draw-2026-10-09
+LITE,2026-10-09,98,bench-draw bench-draw-2026-10-09
+XMTR,2026-10-09,95,bench-draw bench-draw-2026-10-09
+NPK,2026-10-09,81,bench-draw bench-draw-2026-10-09
+JCI,2026-10-09,81,bench-draw bench-draw-2026-10-09
+CORT,2026-10-09,97,bench-draw bench-draw-2026-10-09
+RCMT,2026-10-09,93,bench-draw bench-draw-2026-10-09
+CNXN,2026-10-09,89,bench-draw bench-draw-2026-10-09
+QLYS,2026-10-09,94,bench-draw bench-draw-2026-10-09
+EGBN,2026-10-09,74,bench-draw bench-draw-2026-10-09
+PBYI,2026-10-09,91,bench-draw bench-draw-2026-10-09
+DDOG,2026-10-09,95,bench-draw bench-draw-2026-10-09
+EFSI,2026-10-09,75,bench-draw bench-draw-2026-10-09
+SCSC,2026-10-09,87,bench-draw bench-draw-2026-10-09
+USIO,2026-10-09,95,bench-draw bench-draw-2026-10-09
+AFRM,2026-10-09,72,bench-draw bench-draw-2026-10-09
+PUBM,2026-10-09,95,bench-draw bench-draw-2026-10-09
+GCO,2026-10-09,75,bench-draw bench-draw-2026-10-09
+RAL,2026-10-09,88,bench-draw bench-draw-2026-10-09
+NDSN,2026-10-09,81,bench-draw bench-draw-2026-10-09
+PANW,2026-10-09,95,bench-draw bench-draw-2026-10-09
+S,2026-10-09,93,bench-draw bench-draw-2026-10-09
+KEYS,2026-10-09,92,bench-draw bench-draw-2026-10-09
+SCCO,2026-10-09,85,bench-draw bench-draw-2026-10-09
+UEIC,2026-10-09,85,bench-draw bench-draw-2026-10-09
+RBRK,2026-10-09,95,bench-draw bench-draw-2026-10-09
+SND,2026-10-09,90,bench-draw bench-draw-2026-10-09
+CHEF,2026-10-09,93,bench-draw bench-draw-2026-10-09
+ACU,2026-10-09,89,bench-draw bench-draw-2026-10-09
+CFFI,2026-10-09,88,bench-draw bench-draw-2026-10-09
+NOG,2026-10-09,73,bench-draw bench-draw-2026-10-09
+SANM,2026-10-09,86,bench-draw bench-draw-2026-10-09
+MU,2026-10-09,98,bench-draw bench-draw-2026-10-09
+PKOH,2026-10-09,95,bench-draw bench-draw-2026-10-09
+NL,2026-10-09,80,bench-draw bench-draw-2026-10-09
+MFIN,2026-10-09,82,bench-draw bench-draw-2026-10-09
+OPLN,2026-10-09,71,bench-draw bench-draw-2026-10-09
+NXPL,2026-10-09,89,bench-draw bench-draw-2026-10-09
+PK,2026-10-09,85,bench-draw bench-draw-2026-10-09
+FTNT,2026-10-09,96,bench-draw bench-draw-2026-10-09
+MPC,2026-10-09,96,bench-draw bench-draw-2026-10-09
+AME,2026-10-09,74,bench-draw bench-draw-2026-10-09
+RRGB,2026-10-09,94,bench-draw bench-draw-2026-10-09
+FSLY,2026-10-09,97,bench-draw bench-draw-2026-10-09

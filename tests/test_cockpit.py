@@ -24,6 +24,7 @@ from tests.cockpit import (  # noqa: E402
     test_advisories,
     test_app,
     test_base_read,
+    test_bench_page,
     test_data_feed,
     test_entries,
     test_hunt_page,
@@ -55,7 +56,8 @@ SUITES = (
     test_runlog,
     test_advisories,
     test_sectors,
-    test_hunt_page)
+    test_hunt_page,
+    test_bench_page)
 
 
 def _run_all() -> int:
