@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 
 from src.stock_screener.cockpit import cache
+from src.stock_screener.cockpit.vcp import EXPAND_RATIO
 from src.stock_screener.hunt import bench as bn
 from src.stock_screener.hunt import pipeline as pl
 from src.stock_screener.hunt import reviewer as rv
@@ -141,6 +142,156 @@ def _same_answers(row: dict, base: Optional[dict]) -> bool:
 def form_from_widgets(values: Dict[str, Optional[str]]) -> Dict[str, str]:
     """Widget values to form answers: ``BLANK`` and None read as no answer."""
     return {q: ("" if v in (None, BLANK) else str(v)) for q, v in values.items()}
+
+
+# ---- the form in plain words ------------------------------------------------- #
+FORM_NOTE = (
+    "Every answer here is a judgement call. The only exact rule is the one with a number: "
+    f"a pullback counts as wider above {EXPAND_RATIO:.2f} times the one before. For the "
+    "rest, answer what you see and judge each chart the way you judged the last one. The "
+    "benchmark measures whether the program agrees with you, not whether you are right.")
+
+VERDICT_HELP = (
+    "Your overall call on the base, and nothing else.\n\n"
+    "- **PASS**: a sound base you would buy when the price breaks out above it.\n"
+    "- **PASS-**: a base you would still buy, but with a weakness worth noting.\n"
+    "- **FAIL**: not a base you would buy.\n\n"
+    "Judge the base only. Ignore where the price is today, how far it sits from the buy "
+    "point, and when earnings are due.")
+
+# Each question as a plain sentence, then what it is asking.
+QUESTION_TEXT: Dict[str, Tuple[str, str]] = {
+    "pattern": ("What shape is the base?",
+                "The base is the pause after a run-up: the stretch of pullbacks and "
+                "recoveries before the next move. Name the shape it most resembles."),
+    "swings_match": ("Are the black lines on the real swings?",
+                     "Each black line on the chart is one pullback as the program read it, "
+                     "drawn from its high to its low with the drop in percent. Say whether "
+                     "those lines sit on the turning points you would pick yourself."),
+    "right_side": ("How do the pullbacks change from left to right?",
+                   "Compare each pullback's depth with the one before it, oldest to "
+                   "newest."),
+    "final_area": ("How does the last tight area look?",
+                   "The last few weeks before the buy point, where the price should sit "
+                   "still."),
+    "volume": ("What does the volume do through the base?",
+               "Volume is the bars under the price. The blue line on them is the 50-day "
+               "average."),
+    "pivot": ("Is there one clear level to buy through?",
+              "The buy point is the top of the last tight area. Ask whether one price "
+              "stands out as the level to break."),
+    "character": ("How does the price behave day to day?",
+                  "Look at ordinary days inside the base: how dips get bought and where "
+                  "the day closes."),
+    "base_count": ("Which base of the run is this?",
+                   "On the weekly view, count the bases since the stock's run began. Early "
+                   "bases work best; by the fourth, most buyers have already noticed the "
+                   "stock."),
+}
+
+# Each choice: a short label for the button and one line on what it means.
+CHOICE_TEXT: Dict[str, Dict[str, Tuple[str, str]]] = {
+    "pattern": {
+        "vcp": ("VCP", "Two to six pullbacks, each smaller than the last, ending in a "
+                "tight area under the buy point."),
+        "cup_with_handle": ("Cup with handle", "One rounded dip and recovery, then a "
+                            "short shallow pullback near the old high."),
+        "flat_base": ("Flat base", "Sideways in a narrow band for several weeks, with no "
+                      "deep dip."),
+        "double_bottom": ("Double bottom", "Two dips to about the same low with a bounce "
+                          "between them, like a W."),
+        "high_tight_flag": ("High tight flag", "A very fast run-up, roughly a double in a "
+                            "couple of months, then a few weeks of a shallow narrow pause."),
+        "no_base": ("No base", "None of the above: a stair-step climb, a straight V, "
+                    "sideways chop, or no pullbacks toward a buy point."),
+    },
+    "swings_match": {
+        "yes": ("Yes", "The lines sit on the highs and lows you see."),
+        "no": ("No", "A line misses a swing, lands on a minor wiggle, or a real high or low "
+               "has no line."),
+    },
+    "right_side": {
+        "orderly_tightening": ("Each one smaller", "Each pullback is smaller than, or about "
+                               "as deep as, the one before. Shrinking slowly still counts."),
+        "wider_leg": ("A later one is wider", "A later pullback is clearly deeper than the "
+                      f"one before it: more than {EXPAND_RATIO:.2f} times its depth."),
+        "v_shape": ("A V", "The price ran straight back up the right side without pausing."),
+    },
+    "final_area": {
+        "tight": ("Tight", "Narrow days with closes stacked close together."),
+        "loose": ("Loose", "Wide days, or closes scattered up and down."),
+        "not_formed": ("Not formed", "There is no tight area yet."),
+    },
+    "volume": {
+        "drying_up": ("Drying up", "Volume fades as the pullbacks shrink and is lowest in "
+                      "the final tight area."),
+        "mixed": ("Mixed", "No clear fade: busy and quiet days take turns."),
+        "heavy_selling": ("Heavy selling", "Clusters of heavy-volume down days: big holders "
+                          "are getting out."),
+    },
+    "pivot": {
+        "clear": ("One clear level", "One high stands out as the level to buy through."),
+        "several": ("Several", "Competing highs; it is not obvious which one is the buy "
+                    "point."),
+        "none": ("None", "No level stands out."),
+    },
+    "character": {
+        "quick_recoveries": ("Quick recoveries", "Dips get bought fast and the day closes in "
+                             "its upper half."),
+        "grinding": ("Grinding", "Recoveries are slow and heavy."),
+        "wild_swings": ("Wild swings", "Ordinary days swing wider than a sensible stop-loss "
+                        "would allow."),
+    },
+    "base_count": {
+        "first_or_second": ("First or second", "An early base of the run."),
+        "third": ("Third", "The run has paused twice before."),
+        "fourth_or_later": ("Fourth or later", "A late base: the run is well known by now."),
+        "cant_tell": ("Can't tell", "The weekly view does not make the count clear."),
+    },
+}
+
+# The verdict table's codes in plain words, for the hint under the form.
+CODE_TEXT = {
+    "OK": "nothing against it",
+    "DQ:no-base": "no base",
+    "DQ:expanding": "a later pullback is wider",
+    "DQ:v-shape": "a V up the right side",
+    "DQ:distribution": "heavy selling",
+    "DQ:bronco": "wild swings",
+    "DQ:below-200": "closed below the 200-day line during the base",
+    "CAV:loose": "loose final area",
+    "CAV:pivot": "no single clear buy point",
+    "CAV:no-dryup": "volume not drying up",
+    "CAV:late": "a late base",
+    "CAV:thin": "too thinly traded for a full position",
+}
+
+_EFFECT = {"FAIL": "On its own this makes the verdict FAIL.",
+           "PASS-": "This counts as a weakness: the best the verdict can be is PASS-."}
+
+
+def choice_label(question: str, answer: str) -> str:
+    """The short plain label for one choice; ``BLANK`` and unknown answers unchanged."""
+    return CHOICE_TEXT.get(question, {}).get(answer, (answer,))[0]
+
+
+def question_help(question: str) -> str:
+    """The tooltip for one question: what it asks, then one line per choice with what the
+    choice means and, where it matters, what it does to the verdict."""
+    title, what = QUESTION_TEXT[question]
+    lines = [f"**{title}** {what}", ""]
+    for a in rv.FORM[question]:
+        label, meaning = CHOICE_TEXT[question][a]
+        effect = _EFFECT.get(rv.answer_effect(question, a), "")
+        lines.append(f"- **{label}**: {meaning}" + (f" {effect}" if effect else ""))
+    if not any(rv.answer_effect(question, a) for a in rv.FORM[question]):
+        lines += ["", "This question never changes the verdict."]
+    return "\n".join(lines)
+
+
+def codes_text(codes: List[str]) -> str:
+    """The hint's codes in plain words, joined with commas."""
+    return ", ".join(CODE_TEXT.get(c, c) for c in codes)
 
 
 # ---- one name's chart and measurements --------------------------------------- #

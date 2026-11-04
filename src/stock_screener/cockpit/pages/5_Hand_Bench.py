@@ -66,7 +66,7 @@ def _save_cb(ticker: str) -> None:
     st.session_state["hb_msg"] = f"Saved {ticker}: {verdict}"
     # With "unlabelled only" the saved name leaves the queue and the next one takes its
     # place; otherwise step forward.
-    if not st.session_state.get("hb_unlabelled", True):
+    if not st.session_state.get("hb_unlabelled", False):
         st.session_state["hb_idx"] = int(st.session_state.get("hb_idx", 0)) + 1
 
 
@@ -105,7 +105,7 @@ tcol.markdown("### 🏷️ Hand Bench",
                    "them into the benchmark.")
 pcol.markdown(f"**{done} of {total} labelled**"
               + (f" · {len(over)} waiting to be merged" if over else ""))
-unlabelled_only = ucol.checkbox("Unlabelled only", value=True, key="hb_unlabelled",
+unlabelled_only = ucol.checkbox("Unlabelled only", value=False, key="hb_unlabelled",
                                 on_change=_reset_idx)
 date = dcol.selectbox("Scan", ["all", *dates], key="hb_date", label_visibility="collapsed",
                       on_change=_reset_idx)
@@ -164,19 +164,24 @@ with colChart:
     st.plotly_chart(fig, width="stretch")
 
 with colForm:
+    st.caption(bench_view.FORM_NOTE)
     vopts = list(pl.VERDICTS)
     vidx = vopts.index(cur["verdict"]) if cur.get("verdict") in vopts else None
-    verdict = st.radio("Verdict", vopts, index=vidx, horizontal=True, key=f"hb_verdict_{t}")
+    verdict = st.radio("Verdict", vopts, index=vidx, horizontal=True, key=f"hb_verdict_{t}",
+                       help=bench_view.VERDICT_HELP)
     answers = {}
     for qn in bench_view.QUESTIONS:
         opts = [bench_view.BLANK, *rv.FORM[qn]]
         a = cur.get(qn) or ""
-        answers[qn] = st.radio(qn, opts, index=opts.index(a) if a in opts else 0,
-                               horizontal=True, key=f"hb_{qn}_{t}")
+        answers[qn] = st.radio(bench_view.QUESTION_TEXT[qn][0], opts,
+                               index=opts.index(a) if a in opts else 0, horizontal=True,
+                               key=f"hb_{qn}_{t}", help=bench_view.question_help(qn),
+                               format_func=lambda a, qn=qn: bench_view.choice_label(qn, a))
     form = bench_view.form_from_widgets(answers)
     h = bench_view.hint(form, name["facts"], name["drow"])
     if h is not None:
-        line = f"From your eight answers the verdict table says **{h[0]}** ({', '.join(h[1])})."
+        line = (f"From your eight answers the verdict table says **{h[0]}** "
+                f"({bench_view.codes_text(h[1])}).")
         st.caption(line if verdict in (None, h[0]) else f":orange[{line}]")
     st.button("💾 Save", key="hb_save", on_click=_save_cb, args=(t,),
               disabled=verdict is None, width="stretch")

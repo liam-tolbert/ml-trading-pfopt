@@ -287,6 +287,16 @@ _MEASURED = {"DQ:below-200": "closed below the 200-day during the base",
              "DQ:bronco": "stop inside one typical day"}
 
 
+def answer_effect(question: str, answer: str) -> str:
+    """What one form answer does to the verdict on its own: "FAIL" for a disqualifier,
+    "PASS-" for a caveat, "" when the answer never changes the verdict."""
+    if any(q == question and a == answer for q, a, _ in _DQ):
+        return "FAIL"
+    if any(q == question and a == answer for q, a, _ in _CAV):
+        return "PASS-"
+    return ""
+
+
 def measured_fail(facts: dict, row: dict) -> Optional[str]:
     """The DQ code when a measurement fails the base whatever the form says, else None:
     a close below the 200-day during the base, then a stop inside one typical day."""

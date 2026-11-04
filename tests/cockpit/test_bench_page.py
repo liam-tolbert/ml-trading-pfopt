@@ -142,6 +142,31 @@ def test_bench_view_hint_needs_all_eight():
             "pattern": "", "volume": "", "pivot": "clear"}
 
 
+def test_bench_view_form_text_covers_every_choice():
+    """Every question and every choice has plain wording; a question's tooltip names each
+    choice's label and says what a disqualifier or caveat does to the verdict."""
+    for q in bench_view.QUESTIONS:
+        assert set(bench_view.CHOICE_TEXT[q]) == set(rv.FORM[q]), q
+        title, what = bench_view.QUESTION_TEXT[q]
+        assert title.endswith("?") and what, q
+        tip = bench_view.question_help(q)
+        for a in rv.FORM[q]:
+            label, meaning = bench_view.CHOICE_TEXT[q][a]
+            assert label and meaning and f"**{label}**: {meaning}" in tip, (q, a)
+            assert "_" not in label, (q, a)
+            assert bench_view.choice_label(q, a) == label
+    assert bench_view.choice_label("pattern", bench_view.BLANK) == bench_view.BLANK
+    assert "makes the verdict FAIL" in bench_view.question_help("pattern")
+    assert "the best the verdict can be is PASS-" in bench_view.question_help("pivot")
+    assert "never changes the verdict" in bench_view.question_help("swings_match")
+    assert "never changes the verdict" not in bench_view.question_help("volume")
+    codes = {c for _, _, c in rv._DQ} | {c for _, _, c in rv._CAV} | set(rv._MEASURED)
+    assert codes | {"OK", "CAV:no-dryup", "CAV:thin"} <= set(bench_view.CODE_TEXT)
+    assert bench_view.codes_text(["CAV:pivot", "CAV:thin"]) == (
+        "no single clear buy point, too thinly traded for a full position")
+    assert "PASS-" in bench_view.VERDICT_HELP and "FAIL" in bench_view.VERDICT_HELP
+
+
 def test_bench_view_leg_lines():
     """``build_chart(leg_lines=True)`` draws each contraction in the window as a black
     peak-to-trough line with its depth at the trough, in the daily and weekly views."""
@@ -195,8 +220,9 @@ def test_bench_page_empty_state():
 
 
 def test_bench_page_save_advances_queue():
-    """The queue starts at the first unlabelled name; Save writes the overlay, the name
-    leaves the queue and the next one shows; the counts follow."""
+    """Every name queues by default, labelled ones with their verdict shown. With
+    "unlabelled only" the queue starts at the first unlabelled name; Save writes the
+    overlay, the name leaves the queue and the next one shows; the counts follow."""
     with _BenchDir() as h:
         t0, t1, t2 = h.tickers
         at = _apptest()
@@ -205,7 +231,11 @@ def test_bench_page_save_advances_queue():
         at.run()
         assert not at.exception, at.exception
         text = _rendered_text(at)
-        assert "1 of 3 labelled" in text and f"**{t1}**" in text and "1 of 2" in text
+        assert "1 of 3 labelled" in text and f"**{t0}**" in text and "1 of 3" in text
+        assert "your verdict" in text and "judgement call" in text
+        at.checkbox(key="hb_unlabelled").set_value(True).run()
+        text = _rendered_text(at)
+        assert f"**{t1}**" in text and "1 of 2" in text
         assert at.get("plotly_chart"), "the chart is drawn"
         assert "tier" not in text.lower() and "DQ:" not in text and "CAV:" not in text, \
             "nothing of the program's verdict or tier shows"
@@ -235,6 +265,7 @@ def test_bench_page_hint_only_when_complete():
         if at is None:
             return
         at.run()
+        at.checkbox(key="hb_unlabelled").set_value(True).run()
         form = _full_form()
         for q, a in list(form.items())[:-1]:
             at.radio(key=f"hb_{q}_{t1}").set_value(a)
@@ -246,15 +277,18 @@ def test_bench_page_hint_only_when_complete():
         text = _rendered_text(at)
         assert "verdict table says" in text
         name = bench_view.load_name(h.bench, bench_view.manifest(h.bench)[1])
-        want = bench_view.hint(form, name["facts"], name["drow"])[0]
+        want, codes = bench_view.hint(form, name["facts"], name["drow"])
         assert f"**{want}**" in text
+        assert bench_view.codes_text(codes) in text, "the hint speaks plain words"
+        assert "CAV:" not in text and "DQ:" not in text, "no codes on the page"
+        assert at.radio(key=f"hb_pattern_{t1}").label == "What shape is the base?"
         other = next(v for v in pl.VERDICTS if v != want)
         at.radio(key=f"hb_verdict_{t1}").set_value(other).run()
         assert ":orange[" in _rendered_text(at), "a mismatch is flagged"
 
 
 def test_bench_page_weekly_and_overlays_toggle():
-    with _BenchDir():
+    with _BenchDir() as h:
         at = _apptest()
         if at is None:
             return
@@ -263,7 +297,10 @@ def test_bench_page_weekly_and_overlays_toggle():
         assert not at.exception and at.get("plotly_chart")
         at.checkbox(key="hb_overlays").set_value(False).run()
         assert not at.exception and at.get("plotly_chart")
-        at.checkbox(key="hb_unlabelled").set_value(False).run()
-        assert "1 of 3" in _rendered_text(at), "all names queue with the filter off"
+        assert "1 of 3" in _rendered_text(at), "all names queue by default"
         at.button(key="hb_next").click().run()
         assert "2 of 3" in _rendered_text(at)
+        at.radio(key=f"hb_verdict_{h.tickers[1]}").set_value("PASS").run()
+        at.button(key="hb_save").click().run()
+        assert not at.exception, at.exception
+        assert "3 of 3" in _rendered_text(at), "a save with every name queued steps forward"

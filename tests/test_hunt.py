@@ -671,6 +671,17 @@ def test_verdict_table():
          {"size_capped": 1})[1] == ["CAV:pivot", "CAV:no-dryup", "CAV:thin"])
     ok("swings and character grinding change nothing",
        v(_form(swings_match="no", character="grinding"), _facts(), {})[0] == "PASS")
+    effects = {(q, a): rv.answer_effect(q, a) for q in rv.FORM for a in rv.FORM[q]}
+    ok("answer_effect names every disqualifier",
+       {k for k, e in effects.items() if e == "FAIL"} == {
+           ("pattern", "no_base"), ("right_side", "wider_leg"), ("right_side", "v_shape"),
+           ("volume", "heavy_selling"), ("character", "wild_swings")})
+    ok("answer_effect names every caveat",
+       {k for k, e in effects.items() if e == "PASS-"} == {
+           ("final_area", "loose"), ("final_area", "not_formed"), ("pivot", "several"),
+           ("pivot", "none"), ("volume", "mixed"), ("base_count", "fourth_or_later")})
+    ok("answer_effect agrees with the table on every answer",
+       all((v(_form(**{q: a}), _facts(), {})[0] == (e or "PASS")) for (q, a), e in effects.items()))
 
 
 def test_reviewer_votes_and_checks():

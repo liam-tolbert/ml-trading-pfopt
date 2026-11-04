@@ -570,12 +570,15 @@ source comments live. A new entry goes there, numbered after the last one.
   come from a real trade that would have gone differently, or from a gap the journal shows.
 - **The detector and the rules reviewer are unmeasured (§6.109, §6.110).** Until they pass,
   the user still checks every chart. The check is the hand benchmark (§6.113):
-  - 200 names in `tests/fixtures/hand_bench/`, each frame frozen at its scan date. 91 have
-    a verdict (60 from 10-18, 31 from 10-23: 5 PASS, 27 PASS-, 59 FAIL); 109 wait in its
-    `labels.csv`. No row carries the form's eight answers yet.
+  - 200 names in `tests/fixtures/hand_bench/`, each frame frozen at its scan date. All 200
+    rows of its `labels.csv` are blank: the 91 verdicts copied from the 10-18 and 10-23
+    hunts were cleared on 2026-11-04 so the user can label every name afresh on the page,
+    with the eight answers. Those hunt verdicts still sit in
+    `data/cockpit/hunt/2026-10-{18,23}/labels.csv` and in git before that date.
   - **Labelling (§6.114):** the cockpit's Hand Bench page, on the Pi or the laptop, draws each
     frozen frame with today's detector and takes the verdict and the eight answers. It
-    writes `data/cockpit/bench/answers.csv`, never `labels.csv`. On the laptop,
+    writes `data/cockpit/bench/answers.csv`, never `labels.csv`. Every name queues by
+    default, labelled ones included. On the laptop,
     `pull_scan.sh` fetches the Pi's copy as `answers.pi.csv`, `hunt bench-merge` folds both
     into `labels.csv`, and the user commits. After the deploy that carries the merged
     labels, the Pi's `answers.csv` is cleared by hand (`rm` under `data/cockpit/bench/`).
