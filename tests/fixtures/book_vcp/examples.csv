@@ -1,0 +1,18 @@
+id,ticker,expected,pattern,book_month,book_ref,book_footprint,book_depths,book_pivot,book_outcome,pivot_date,breakout_date,contractions,data,notes
+NFLX-2009-10,NFLX,setup,vcp,2009-10,Champion Fig 6-7 and Fig 1-4; Wizard Fig 10.31,27W 27/8 3T,27>17>8,50,+525% in 21 months,2009-09-22,2009-10-15,2009-04-13>2009-05-14;2009-07-23>2009-09-03;2009-09-22>2009-10-02,yahoo,Wizard p.238 writes the footprint 27W 27/7 3T
+AMSC-2003-12,AMSC,setup,vcp,2004,Wizard Fig 10.29,,,,+60% in 17 days,2003-12-19,2003-12-29,2003-09-03>2003-11-06;2003-12-04>2003-12-10;2003-12-19>2003-12-23,yahoo,"The bars put the breakout on 2003-12-29: from the 12.50 pivot (before the 2015 1-for-10 reverse split) the high reached +60% on the 17th session, as the caption says"
+CRUS-2010-03,CRUS,setup,cup_with_handle,2010-03,Wizard Fig 10.34; Champion Fig 7-11,,,8.09,+162% in 4 months,2010-03-23,2010-03-30,2010-01-12>2010-02-05;2010-03-10>2010-03-16;2010-03-17>2010-03-22;2010-03-23>2010-03-24,yahoo,Bought 2010-03-30 at 8.09 after extreme tightness on very low volume; a 3-C (cup completion cheat)
+EDU-2007-04,EDU,setup,vcp,2007-04,Wizard Fig 10.32 and p.227,8W 22/2 3T,22>8>2,,+105% in 7 months,2007-04-10,2007-04-16,2007-02-20>2007-03-05;2007-03-22>2007-04-02;2007-04-10>2007-04-11,yahoo,IPO 2006-09; under 200 bars at the breakout
+MELI-2007-12,MELI,setup,vcp,2007-12,Wizard Fig 10.28 and 10.33; Champion Fig 6-10,6W 32/6 3T,32>?>6,,+75% in 13 days,2007-12-03,2007-12-10,2007-10-30>2007-11-12;2007-11-19>2007-11-23;2007-12-03>2007-12-04,yahoo,IPO 2007-08; under 200 bars. Champion text says November; Wizard caption says early December
+MELI-2007-09,MELI,failed,vcp,2007-09,Wizard Fig 10.55,,,,failed: a suspect base that did not hold,2007-08-13,2007-09-21,2007-08-13>2007-08-16;2007-08-20>2007-09-05;2007-09-06>2007-09-18,yahoo,"IPO 2007-08; under 200 bars. The pivot is the IPO-week high. Wizard p.240 says a breakout to new highs was down 15% nine days later and reset in December; it dates that October 2010, but MELI's 2010 highs stayed under its 2007 peak, so this is read as the 2007 breakout. Reset into MELI-2007-12"
+VIVO-2007-01,VIVO,setup,vcp,2007-01,Wizard Fig 10.6 and 10.18; Champion Fig 6-8,40W 31/3 4T,31>17>8>3,17,+118% in 15 months,,,,delisted,Acquired 2023; the ticker VIVO now belongs to another company
+BITA-2013-09,BITA,setup,vcp,2013-09,Champion Fig 6-5 and Fig 1-7,8W 28/6 3T,28>16>6,17,+465% in 10 months,,,,delisted,Champion text says September 2010 but BITA listed in November 2010; the 2013 caption fits. Taken private 2020
+FSII-1995-02,FSII,setup,cup_with_handle,1995-02,Wizard Fig 10.3,10W 18/5 2T,18>5,,+130% in 7 months,,,,delisted,Acquired 2012
+GRA-2004-08,GRA,setup,vcp,2004-08,Wizard Fig 10.5 and Fig 9.7,3T,,,+147% in 55 days,,,,delisted,Bought 2004-08-26. Taken private 2021
+MIK-2014,MIK,setup,vcp,2014,Champion Fig 6-11,19W 16/3 4T,16>8>6>3,,not given,,,,delisted,IPO 2014-06; taken private 2021
+IPXL-2004-01,IPXL,setup,vcp,2004-01,Wizard Fig 10.30,,,,+70% in 3 months,,,,delisted,Acquired 2018
+LL-2013,LL,failed,,2013,Champion Fig 1-11,,,,failed: low-volume breakout from a late-stage base,,,,delisted,LL Flooring; bankrupt 2024
+WAGE-2014,WAGE,failed,,2014,Champion Fig 1-9,,,,failed: low-volume breakout then three lower lows on rising volume,,,,delisted,Acquired 2019
+OUTR-2014,OUTR,failed,,2014,Champion Fig 1-10,,,,failed: breakout reversed on rising volume,,,,delisted,Acquired 2016
+HOOK-2010,HOOK,failed,,2010,Wizard Fig 10.56,,,,failed: stopped out; reset a few days later,,,,delisted,Acquired 2020
+SWN-2004-03,SWN,failed,cup_with_handle,2004-03,Wizard Fig 10.58,,,,failed: squatted and undercut the handle low; reset five days later,,,,delisted,Merged into Expand Energy 2024
