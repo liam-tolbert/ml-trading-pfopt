@@ -19,7 +19,6 @@ from src.stock_screener.cockpit import bench_view, cache  # noqa: E402
 from src.stock_screener.cockpit.charts import build_chart  # noqa: E402
 from src.stock_screener.hunt import bench as bn  # noqa: E402
 from src.stock_screener.hunt import pipeline as pl  # noqa: E402
-from src.stock_screener.hunt import reviewer as rv  # noqa: E402
 
 PAGE = ROOT / "src" / "stock_screener" / "cockpit" / "pages" / "5_Hand_Bench.py"
 NOW = "2026-11-03T10:00:00+00:00"
@@ -53,10 +52,6 @@ class _BenchDir:
         for p in reversed(self._patches):
             p.stop()
         self._td.cleanup()
-
-
-def _full_form(first: bool = True) -> dict:
-    return {q: rv.FORM[q][0 if first else -1] for q in bench_view.QUESTIONS}
 
 
 # ---- bench_view ------------------------------------------------------------ #
@@ -126,45 +121,76 @@ def test_bench_view_save_refuses_bad_answers():
         assert not h.answers.exists(), "a refused save writes nothing"
 
 
-def test_bench_view_hint_needs_all_eight():
-    """The verdict table's read of the user's own answers shows only once every question
-    is answered; blanks from the widgets read as no answer."""
+def test_bench_view_verdict_only_save_keeps_answers():
+    """A save without a form keeps the eight answers the name already has: its overlay
+    row first, else labels.csv. A dict replaces them."""
+    with _BenchDir() as h:
+        t1 = h.tickers[1]
+        bench_view.save_answer(h.bench, h.answers, t1, "FAIL", {"pattern": "no_base"},
+                               now=NOW)
+        bench_view.save_answer(h.bench, h.answers, t1, "PASS-", now=NOW)
+        rows = bn.read_label_rows(h.answers)
+        assert len(rows) == 1 and rows[0]["verdict"] == "PASS-"
+        assert rows[0]["pattern"] == "no_base", "the earlier answer is kept"
+        bench_view.save_answer(h.bench, h.answers, t1, "PASS", {}, now=NOW)
+        assert bn.read_label_rows(h.answers)[0]["pattern"] == "", "a dict replaces them"
+
+
+def test_bench_view_verdict_notes():
+    """Every verdict has a note, and the notes name the table's disqualifiers and caveats
+    in plain words."""
+    assert set(bench_view.VERDICT_NOTES) == set(pl.VERDICTS)
+    assert all(bench_view.VERDICT_NOTES[v] for v in pl.VERDICTS)
+    assert "200-day" in bench_view.VERDICT_NOTES["FAIL"]
+    assert "late" in bench_view.VERDICT_NOTES["PASS-"]
+    assert "a third of the deepest" in bench_view.VERDICT_NOTES["PASS"], "PASS asks for the shrink"
+    assert "only a little overall" in bench_view.VERDICT_NOTES["PASS-"], "slow shrinking is PASS-"
+    assert "Judge the base only" in bench_view.VERDICT_NOTE
     with _BenchDir() as h:
         name = bench_view.load_name(h.bench, bench_view.manifest(h.bench)[0])
-        assert name["payload"] is not None and name["drow"]["stop_room"] is not None
-        form = _full_form()
-        got = bench_view.hint(form, name["facts"], name["drow"])
-        assert got is not None and got[0] in pl.VERDICTS and got[1]
-        assert bench_view.hint({**form, "pivot": ""}, name["facts"], name["drow"]) is None
-        assert bench_view.hint(form, None, None) is None
-        assert bench_view.form_from_widgets({"pattern": bench_view.BLANK, "volume": None,
-                                             "pivot": "clear"}) == {
-            "pattern": "", "volume": "", "pivot": "clear"}
+    assert set(name) == {"df", "payload"} and name["payload"] is not None
 
 
-def test_bench_view_form_text_covers_every_choice():
-    """Every question and every choice has plain wording; a question's tooltip names each
-    choice's label and says what a disqualifier or caveat does to the verdict."""
-    for q in bench_view.QUESTIONS:
-        assert set(bench_view.CHOICE_TEXT[q]) == set(rv.FORM[q]), q
-        title, what = bench_view.QUESTION_TEXT[q]
-        assert title.endswith("?") and what, q
-        tip = bench_view.question_help(q)
-        for a in rv.FORM[q]:
-            label, meaning = bench_view.CHOICE_TEXT[q][a]
-            assert label and meaning and f"**{label}**: {meaning}" in tip, (q, a)
-            assert "_" not in label, (q, a)
-            assert bench_view.choice_label(q, a) == label
-    assert bench_view.choice_label("pattern", bench_view.BLANK) == bench_view.BLANK
-    assert "makes the verdict FAIL" in bench_view.question_help("pattern")
-    assert "the best the verdict can be is PASS-" in bench_view.question_help("pivot")
-    assert "never changes the verdict" in bench_view.question_help("swings_match")
-    assert "never changes the verdict" not in bench_view.question_help("volume")
-    codes = {c for _, _, c in rv._DQ} | {c for _, _, c in rv._CAV} | set(rv._MEASURED)
-    assert codes | {"OK", "CAV:no-dryup", "CAV:thin"} <= set(bench_view.CODE_TEXT)
-    assert bench_view.codes_text(["CAV:pivot", "CAV:thin"]) == (
-        "no single clear buy point, too thinly traded for a full position")
-    assert "PASS-" in bench_view.VERDICT_HELP and "FAIL" in bench_view.VERDICT_HELP
+def test_bench_view_shrink_numbers():
+    """Each drawn pullback as a percent of the one before and the last as a percent of the
+    deepest, from the last six contractions in date order; a deeper step is orange. A
+    smaller pullback before the base (CLH's June one) does not set the comparison."""
+    def legs(*depths):
+        return {"vcp": {"contractions": [
+            {"peak_date": pd.Timestamp("2026-01-01") + pd.Timedelta(weeks=i), "drawdown_pct": d}
+            for i, d in enumerate(depths)]}}
+
+    s = bench_view.shrink(legs(9.7, 6.3, 5.4, 3.9))
+    assert [round(x) for x in s["steps"]] == [65, 86, 72] and round(s["last_vs_deepest"]) == 40
+    text = bench_view.shrink_text(s)
+    assert "9.7% → 6.3% → 5.4% → 3.9%" in text and "**40%**" in text and ":orange[" not in text
+    assert ":orange[130%]" in bench_view.shrink_text(bench_view.shrink(legs(10, 4, 5.2)))
+    assert round(bench_view.shrink(legs(6.3, 9.7, 6.3, 5.4, 3.9))["last_vs_deepest"]) == 40
+    s = bench_view.shrink(legs(30, 20, 10, 8, 6, 4, 3))
+    assert s["depths"] == [20, 10, 8, 6, 4, 3], "the six the chart draws"
+    shuffled = legs(9.7, 6.3)
+    shuffled["vcp"]["contractions"].reverse()
+    assert bench_view.shrink(shuffled)["depths"] == [9.7, 6.3], "date order"
+    assert bench_view.shrink(legs(5)) is None and bench_view.shrink(None) is None
+
+
+def test_bench_view_window_fits_the_base():
+    """The daily window starts LEAD_IN_WEEKS before the base's first peak and is never
+    shorter than MIN_WINDOW_WEEKS; with no base read it falls back to CHART_BARS bars."""
+    idx = pd.bdate_range("2025-01-01", periods=400)
+    df = pd.DataFrame({"Close": range(400)}, index=idx)
+    end = idx[-1]
+
+    def base(weeks_ago):
+        return {"vcp": {"contractions": [{"peak_date": end - pd.Timedelta(weeks=w)}
+                                         for w in weeks_ago]}}
+
+    assert bench_view.lookback_days(df, base([10, 4])) == (10 + bench_view.LEAD_IN_WEEKS) * 7
+    assert bench_view.lookback_days(df, base([2])) == bench_view.MIN_WINDOW_WEEKS * 7
+    assert bench_view.lookback_days(df, base([200])) is None, "a frame shorter than the window"
+    assert bench_view.lookback_days(df, None) == int((end - idx[-bench_view.CHART_BARS]).days)
+    assert bench_view.lookback_days(df, {"vcp": {"contractions": []}}) == \
+        bench_view.lookback_days(df)
 
 
 def test_bench_view_leg_lines():
@@ -179,7 +205,7 @@ def test_bench_view_leg_lines():
             best = (t, df, cons, payload)
     t, df, cons, payload = best
     assert cons, "the synthetic market holds at least one contraction"
-    days = bench_view.lookback_days(df)
+    days = bench_view.lookback_days(df, payload)
     fig = build_chart(t, df, vcp=payload["vcp"], levels=bench_view.chart_levels(payload),
                       lookback_days=days, leg_lines=True)
     legs = [tr for tr in fig.data if getattr(tr, "mode", None) == "lines+markers+text"]
@@ -232,7 +258,10 @@ def test_bench_page_save_advances_queue():
         assert not at.exception, at.exception
         text = _rendered_text(at)
         assert "1 of 3 labelled" in text and f"**{t0}**" in text and "1 of 3" in text
-        assert "your verdict" in text and "judgement call" in text
+        assert "your verdict" in text and "Judge the base only" in text
+        radio = at.radio(key=f"hb_verdict_{t0}")
+        assert list(radio.options) == list(pl.VERDICTS) and radio.value == "PASS-"
+        assert len(at.radio) == 1, "the verdict is the only question"
         at.checkbox(key="hb_unlabelled").set_value(True).run()
         text = _rendered_text(at)
         assert f"**{t1}**" in text and "1 of 2" in text
@@ -240,12 +269,11 @@ def test_bench_page_save_advances_queue():
         assert "tier" not in text.lower() and "DQ:" not in text and "CAV:" not in text, \
             "nothing of the program's verdict or tier shows"
         at.radio(key=f"hb_verdict_{t1}").set_value("FAIL").run()
-        at.radio(key=f"hb_pattern_{t1}").set_value("no_base").run()
         at.button(key="hb_save").click().run()
         assert not at.exception, at.exception
         rows = bn.read_label_rows(h.answers)
         assert len(rows) == 1 and rows[0]["ticker"] == t1 and rows[0]["verdict"] == "FAIL"
-        assert rows[0]["pattern"] == "no_base" and rows[0]["labelled_at"]
+        assert rows[0]["pattern"] == "" and rows[0]["labelled_at"]
         text = _rendered_text(at)
         assert "2 of 3 labelled" in text and "1 waiting to be merged" in text
         assert f"**{t2}**" in text and "1 of 1" in text
@@ -256,48 +284,35 @@ def test_bench_page_save_advances_queue():
         assert len(at.info) == 1 and "labelled" in at.info[0].value, "an empty queue"
 
 
-def test_bench_page_hint_only_when_complete():
-    """The verdict table's read appears once all eight questions are answered, orange when
-    it differs from the chosen verdict."""
-    with _BenchDir() as h:
-        t1 = h.tickers[1]
-        at = _apptest()
-        if at is None:
-            return
-        at.run()
-        at.checkbox(key="hb_unlabelled").set_value(True).run()
-        form = _full_form()
-        for q, a in list(form.items())[:-1]:
-            at.radio(key=f"hb_{q}_{t1}").set_value(a)
-        at.run()
-        assert "verdict table says" not in _rendered_text(at)
-        last = list(form)[-1]
-        at.radio(key=f"hb_{last}_{t1}").set_value(form[last]).run()
-        assert not at.exception, at.exception
-        text = _rendered_text(at)
-        assert "verdict table says" in text
-        name = bench_view.load_name(h.bench, bench_view.manifest(h.bench)[1])
-        want, codes = bench_view.hint(form, name["facts"], name["drow"])
-        assert f"**{want}**" in text
-        assert bench_view.codes_text(codes) in text, "the hint speaks plain words"
-        assert "CAV:" not in text and "DQ:" not in text, "no codes on the page"
-        assert at.radio(key=f"hb_pattern_{t1}").label == "What shape is the base?"
-        other = next(v for v in pl.VERDICTS if v != want)
-        at.radio(key=f"hb_verdict_{t1}").set_value(other).run()
-        assert ":orange[" in _rendered_text(at), "a mismatch is flagged"
-
-
 def test_bench_page_weekly_and_overlays_toggle():
     with _BenchDir() as h:
         at = _apptest()
         if at is None:
             return
         at.run()
+        first = bench_view.shrink(
+            bench_view.load_name(h.bench, bench_view.manifest(h.bench)[0])["payload"])
+        assert ("Last vs deepest" in _rendered_text(at)) == (first is not None), \
+            "the shrink numbers show when the black lines do"
         at.toggle(key="hb_weekly").set_value(True).run()
         assert not at.exception and at.get("plotly_chart")
         at.checkbox(key="hb_overlays").set_value(False).run()
         assert not at.exception and at.get("plotly_chart")
+        assert "Last vs deepest" not in _rendered_text(at), "no lines, no numbers"
         assert "1 of 3" in _rendered_text(at), "all names queue by default"
+        at.number_input(key="hb_jump").set_value(3).run()
+        assert not at.exception, at.exception
+        assert f"3 of 3 · **{h.tickers[2]}**" in _rendered_text(at), "the box jumps"
+        at.button(key="hb_next").click().run()
+        assert "1 of 3" in _rendered_text(at) and at.number_input(key="hb_jump").value == 1, \
+            "Next wraps round and the box follows"
+        pick = at.selectbox(key="hb_pick")
+        assert pick.value == h.tickers[0] and list(pick.options)[0] == f"1 · {h.tickers[0]} · PASS-"
+        pick.set_value(h.tickers[1]).run()
+        assert not at.exception, at.exception
+        assert f"2 of 3 · **{h.tickers[1]}**" in _rendered_text(at), "the picker jumps"
+        assert at.number_input(key="hb_jump").value == 2, "the number box follows the picker"
+        at.number_input(key="hb_jump").set_value(1).run()
         at.button(key="hb_next").click().run()
         assert "2 of 3" in _rendered_text(at)
         at.radio(key=f"hb_verdict_{h.tickers[1]}").set_value("PASS").run()

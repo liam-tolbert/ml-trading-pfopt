@@ -570,28 +570,47 @@ source comments live. A new entry goes there, numbered after the last one.
   come from a real trade that would have gone differently, or from a gap the journal shows.
 - **The detector and the rules reviewer are unmeasured (§6.109, §6.110).** Until they pass,
   the user still checks every chart. The check is the hand benchmark (§6.113):
-  - 200 names in `tests/fixtures/hand_bench/`, each frame frozen at its scan date. All 200
-    rows of its `labels.csv` are blank: the 91 verdicts copied from the 10-18 and 10-23
-    hunts were cleared on 2026-11-04 so the user can label every name afresh on the page,
-    with the eight answers. Those hunt verdicts still sit in
-    `data/cockpit/hunt/2026-10-{18,23}/labels.csv` and in git before that date.
+  - 215 names in `tests/fixtures/hand_bench/`, each frame frozen at its scan date. ROKU,
+    RLYB and BRCC were removed on 2026-11-25 as broken or event-driven charts (§6.124).
+    - All 215 are labelled and are scored as one set (user decision, 2026-11-27, §6.126):
+      23 PASS, 76 PASS-, 116 FAIL after the relabel merged on 2026-11-27 (§6.125).
+    - 198 come from the hunts and the random draws (20 PASS, 65 PASS-, 113 FAIL). The
+      first pass on them, 2026-11-06 to 11-10, had 12 PASS, 130 PASS-, 56 FAIL. The 91
+      verdicts copied from the hunts before 2026-11-04 still sit in
+      `data/cockpit/hunt/2026-10-{18,23}/labels.csv`.
+    - 17 (`source` "hand-pick likely PASS 2026-11-11", §6.115) were picked by Claude as
+      likely PASS bases, from sheets showing the detector's legs (3 PASS, 11 PASS-, 3 FAIL).
+      They are not a random draw and favour the detector; the `source` column keeps them
+      separable.
   - **Labelling (§6.114):** the cockpit's Hand Bench page, on the Pi or the laptop, draws each
-    frozen frame with today's detector and takes the verdict and the eight answers. It
+    frozen frame with today's detector and takes the verdict alone, each of PASS, PASS-
+    and FAIL with its meaning written under it (§6.117). The daily chart is fitted to the
+    base: eight weeks before its first peak to the scan date, at least 16 weeks (§6.118).
+    A "Go to" box beside Prev and Next jumps to a position in the current list (§6.119),
+    and a searchable picker jumps to a ticker (§6.120). Beside the verdict, the black
+    lines' depths show each pullback against the one before and the last against the
+    deepest, the measure the PASS note uses (§6.122).
+    A name keeps any eight answers
+    it already has. It
     writes `data/cockpit/bench/answers.csv`, never `labels.csv`. Every name queues by
     default, labelled ones included. On the laptop,
     `pull_scan.sh` fetches the Pi's copy as `answers.pi.csv`, `hunt bench-merge` folds both
     into `labels.csv`, and the user commits. After the deploy that carries the merged
     labels, the Pi's `answers.csv` is cleared by hand (`rm` under `data/cockpit/bench/`).
+    Until it is, every pull brings its old rows back. It was cleared on 2026-11-27, after
+    the relabel was merged; it held only first-pass rows, including RLYB and BRCC (§6.124).
     The matplotlib sheets in `data/cockpit/hunt/bench-draw-2026-10-{09,16,23}/charts/`
     still exist for labelling by hand in `labels.csv`.
   - Once they are labelled, `hunt bench-score` re-reads every frame with today's code and
     scores the rules. Merge first: it reads `labels.csv` only. It also lists the user's
     setups under today's tier: a setup outside tier A is one the hunt never reviews.
-  - Pass = verdict kappa ≥ 0.4 and missed PASS ≤ 15% of the user's PASS names. The user MUST
-    choose, before the first score, whether a setup (PASS or PASS-, `score`'s `setup`
-    block) counts in its place, or the check is inconclusive under 8 PASS.
+  - Pass = verdict kappa ≥ 0.4 and missed setups ≤ 15% of the user's setups. A setup is
+    PASS or PASS- (`score`'s `setup` block). The user chose this counting rule on
+    2026-11-15 without seeing a score, in their words: "PASS and PASS-" (§6.116; Claude,
+    who asked, had seen part of one). The known label faults are settled: BRCC was
+    removed, and HHS and the two blanks were labelled in the relabel.
   - Pass or fail, the numbers go in the ledger. No threshold changes without a new
-    pre-registration, and every later change is re-scored on the same 200.
+    pre-registration, and every later change is re-scored on the same 215.
   - The weekly `label-template` sample is parked on `park/label-template` (§6.111).
 
   Known before the check: on the 10-18 hunt the rules gave 37 `DQ:expanding`

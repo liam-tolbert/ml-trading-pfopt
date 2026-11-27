@@ -77,7 +77,6 @@ BWFG,2026-10-23,85,data/cockpit/hunt/2026-10-23/labels.csv
 BP,2026-10-23,87,data/cockpit/hunt/2026-10-23/labels.csv
 NATL,2026-10-23,70,data/cockpit/hunt/2026-10-23/labels.csv
 BDL,2026-10-23,91,data/cockpit/hunt/2026-10-23/labels.csv
-BRCC,2026-10-23,99,data/cockpit/hunt/2026-10-23/labels.csv
 OXY,2026-10-23,86,data/cockpit/hunt/2026-10-23/labels.csv
 IOSP,2026-10-23,82,data/cockpit/hunt/2026-10-23/labels.csv
 IMAX,2026-10-23,90,data/cockpit/hunt/2026-10-23/labels.csv
@@ -149,7 +148,6 @@ DK,2026-10-16,97,bench-draw bench-draw-2026-10-16
 MGLD,2026-10-16,96,bench-draw bench-draw-2026-10-16
 AMRX,2026-10-16,91,bench-draw bench-draw-2026-10-16
 BAX,2026-10-16,81,bench-draw bench-draw-2026-10-16
-RLYB,2026-10-09,97,bench-draw bench-draw-2026-10-09
 ANET,2026-10-09,88,bench-draw bench-draw-2026-10-09
 CBRL,2026-10-09,91,bench-draw bench-draw-2026-10-09
 E,2026-10-09,85,bench-draw bench-draw-2026-10-09
@@ -199,3 +197,20 @@ MPC,2026-10-09,96,bench-draw bench-draw-2026-10-09
 AME,2026-10-09,74,bench-draw bench-draw-2026-10-09
 RRGB,2026-10-09,94,bench-draw bench-draw-2026-10-09
 FSLY,2026-10-09,97,bench-draw bench-draw-2026-10-09
+RUSHB,2026-10-09,85,hand-pick likely PASS 2026-11-11
+AAMI,2026-10-09,92,hand-pick likely PASS 2026-11-11
+OFG,2026-10-16,80,hand-pick likely PASS 2026-11-11
+SXT,2026-10-23,79,hand-pick likely PASS 2026-11-11
+CPAY,2026-10-23,82,hand-pick likely PASS 2026-11-11
+ASH,2026-10-30,84,hand-pick likely PASS 2026-11-11
+MFC,2026-10-30,75,hand-pick likely PASS 2026-11-11
+IPAR,2026-10-30,73,hand-pick likely PASS 2026-11-11
+JXN,2026-10-30,78,hand-pick likely PASS 2026-11-11
+CNO,2026-10-30,81,hand-pick likely PASS 2026-11-11
+WABC,2026-10-30,72,hand-pick likely PASS 2026-11-11
+BDX,2026-10-30,84,hand-pick likely PASS 2026-11-11
+PNTG,2026-10-30,87,hand-pick likely PASS 2026-11-11
+RHP,2026-11-06,86,hand-pick likely PASS 2026-11-11
+AMTB,2026-11-06,87,hand-pick likely PASS 2026-11-11
+TRV,2026-11-06,85,hand-pick likely PASS 2026-11-11
+NBTB,2026-11-06,76,hand-pick likely PASS 2026-11-11
