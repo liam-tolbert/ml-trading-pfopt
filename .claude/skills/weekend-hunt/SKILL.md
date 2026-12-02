@@ -11,7 +11,9 @@ charts: it answers a fixed form about each base from the detector's numbers
 (`cockpit/base_read.py`) and turns the answers into PASS / PASS- / FAIL with a fixed table
 (`hunt/reviewer.py`). The verdict judges the base only; distance to the pivot, F, price,
 days to earnings and the order ceiling are applied afterwards by `gates`. You MUST NOT
-change a verdict. Your judgment goes into the catalyst reads and the narrative. The
+change a verdict. The `shortlist` command then picks the charts the user judges in the
+cockpit's Triage tab with Yes, Watch or No; that is the user's own review, and the
+rules' verdicts stay off it. Your judgment goes into the catalyst reads and the narrative. The
 books' rules are in `src/stock_screener/SEPA_METHODOLOGY.md`. Do not re-derive rules ad
 hoc — two of them were fumbled when this was improvised:
 
@@ -51,15 +53,21 @@ bash scripts/hunt/hunt.sh <cmd>
    the two on the same hunt, never for the weekly run.
 5. **`validate-verdicts`** — must report `ok: true` (every candidate exactly
    once). If it lists missing names, run `review` again before proceeding.
-6. **`gates --min-fund N`** — N is the user's choice (ask or default 0; report
+6. **`shortlist`** — writes `shortlist.csv`: every candidate, shown or hidden with a
+   reason. A name is hidden when it closed under its 200-day during the base, is more than
+   5% past or 5% below its pivot, has earnings within 21 days, or got the user's No on the
+   same base in the last 8 weeks (from `data/cockpit/hunt/decisions.csv` and the Pi's copy
+   `decisions.pi.csv`, which `pull_scan.sh` fetches). Every other name is shown, closest to
+   its pivot first. Note how many are shown and the count for each reason.
+7. **`gates --min-fund N`** — N is the user's choice (ask or default 0; report
    the F distribution rather than silently gating). F runs 0–8. A
    missing figure fails its check, so a low F can mean thin data. Output has the buckets
    (buy_zone / approaching / below / past_entry), earnings-blocked names,
    volume-confirmed names, and the watchlist audit.
-7. **`news`** — fetches the recent headlines of every PASS name (public RSS feeds)
+8. **`news`** — fetches the recent headlines of every shown name (public RSS feeds)
    into `data/cockpit/hunt/<date>/news/<ticker>.json`: `{title, publisher, date,
    url, summary}` each, newest first. The command reports names without any.
-8. **Read the catalyst** of every PASS name from its `news/<ticker>.json` alone
+9. **Read the catalyst** of every shown name from its `news/<ticker>.json` alone
    (`SEPA_METHODOLOGY.md` §3: the books' third element). Write
    `data/cockpit/hunt/<date>/catalyst.json`, one object keyed by ticker:
    - `category`: one of `product`, `contract or approval`, `management`,
@@ -73,10 +81,11 @@ bash scripts/hunt/hunt.sh <cmd>
      copied from the news file; `read_at`: today's date.
    No headlines, or nothing but noise, is `none found` with a one-line summary
    saying so. A catalyst is a label beside the verdict and MUST NOT change it.
-9. **Write the narrative** to `data/cockpit/hunt/<date>/narrative.md`. This is
+10. **Write the narrative** to `data/cockpit/hunt/<date>/narrative.md`. This is
    your read of the week, in Markdown (headings, paragraphs, bullets, pipe
    tables; nothing fancier renders), 300–700 words:
    - the regime and what the breadth numbers mean for taking entries;
+   - the shortlist: how many charts are shown and what hid the rest;
    - what stands out in this scan — groups, themes, the quality of the bases;
    - every buy-zone PASS name in one line each: the setup, the volume read,
      the F score, what would confirm it;
@@ -85,17 +94,18 @@ bash scripts/hunt/hunt.sh <cmd>
    - caveats of the review: thin data, whether full positions were known, and the
      names `review/form.csv` lists under `needs_check` (an earlier swing deeper than the
      one before it, which the detector's legs leave out) — those need the user's eye.
-   Verdicts and numbers come from steps 4–6; do not restate the tables. Name a
-   catalyst from step 8 where it bears on a buy-zone name.
-10. **`report --min-fund N`** — writes `report.html` in the hunt dir, with the
-    narrative under "Reviewer's read", each PASS row's catalyst under its notes,
+   Verdicts and numbers come from steps 4–7; do not restate the tables. Name a
+   catalyst from step 9 where it bears on a buy-zone name.
+11. **`report --min-fund N`** — writes `report.html` in the hunt dir, with the
+    narrative under "Reviewer's read", the shortlist with each shown name's catalyst,
+    each PASS row's catalyst under its notes,
     and every chart sheet under its verdicts, and mirrors it with its `charts/`
     to **`docs/hunt/<date>/`**. Summarize in chat: verdict counts, buy-zone list,
     volume-confirmation status (usually "none — waiting on Monday volume"),
     earnings blocks, and watchlist audit including any pins that failed review.
     The hunt folder itself is what the cockpit's Weekend Hunt page reads once the
     task has pushed it to the Pi; the push is the task's job, never yours.
-11. **Publish the artifact** (in a session, never unattended): the Artifact tool
+12. **Publish the artifact** (in a session, never unattended): the Artifact tool
     with `file_path` = `docs/hunt/<date>/report.html`, `root` = that folder,
     `files` = every `charts/sheet_NNN.png` mapped to itself, icon `chart`.
     Re-publish to the same URL when re-running in one session. To publish a
@@ -111,9 +121,9 @@ timer. The task has already pulled the Pi's scan and checked it, and it pushes t
 finished folder to the Pi afterwards. When the prompt says the run is unattended:
 
 - Ask nothing. Use `--min-fund 0`.
-- The runner has already done steps 1–4. Start at step 5; if `validate-verdicts` is not
-  ok, stop and make the final message its output.
-- Run steps 5–10 and skip step 11 (no Artifact tool here): the hunt folder,
+- The runner has already done steps 1–4 and 6. Start at step 5; if `validate-verdicts`
+  is not ok, stop and make the final message its output.
+- Run steps 5–11 and skip step 12 (no Artifact tool here): the hunt folder,
   reviewed on the cockpit's Weekend Hunt page, is the deliverable, and the
   narrative and the catalyst reads are where your judgment goes — write them
   with care.
@@ -121,7 +131,7 @@ finished folder to the Pi afterwards. When the prompt says the run is unattended
   permitted. Do not try ssh, scp or any other command; a refusal is not a
   reason to look for a workaround.
 - Your final message is saved as `summary.md` in the hunt dir. Make it the chat
-  summary from step 10, in Markdown, and nothing else.
+  summary from step 11, in Markdown, and nothing else.
 - If a step fails, stop and make the final message the command and its error.
 
 ## Boundaries

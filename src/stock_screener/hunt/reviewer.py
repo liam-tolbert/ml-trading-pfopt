@@ -793,6 +793,29 @@ def score(mine: Dict[str, dict], theirs: Dict[str, dict]) -> dict:
     return out
 
 
+PASS_KAPPA_MIN = 0.4          # HANDOFF §12: the pass mark set before the first score
+PASS_MISSED_SETUP_MAX_PCT = 15.0
+
+
+def pass_mark(sc: dict) -> dict:
+    """The HANDOFF §12 pass mark applied to a ``score`` result: the three-class verdict
+    kappa at least ``PASS_KAPPA_MIN`` and missed setups at most
+    ``PASS_MISSED_SETUP_MAX_PCT`` of the user's setups. ``result`` is "pass", "fail", or
+    "inconclusive" when there is no kappa or the user has no setups."""
+    kappa, mine = sc["verdict"]["kappa"], sc["setup"]["mine"]
+    missed = len(sc["setup"]["missed_setup"])
+    pct = round(100.0 * missed / mine, 1) if mine else None
+    if kappa is None or pct is None:
+        result = "inconclusive"
+    else:
+        result = ("pass" if kappa >= PASS_KAPPA_MIN and pct <= PASS_MISSED_SETUP_MAX_PCT
+                  else "fail")
+    return {"counting": "setup (PASS or PASS-)", "kappa_min": PASS_KAPPA_MIN,
+            "missed_setup_max_pct": PASS_MISSED_SETUP_MAX_PCT, "kappa": kappa,
+            "missed_setup": missed, "setups": mine, "missed_setup_pct": pct,
+            "result": result}
+
+
 def _confusion(pairs: List[tuple], classes: tuple) -> Tuple[dict, Optional[float]]:
     """The ``mine -> theirs -> count`` table of ``pairs`` over ``classes``, and Cohen's
     kappa: None with no pairs, or when chance alone predicts every pair."""

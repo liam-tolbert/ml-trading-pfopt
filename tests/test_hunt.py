@@ -976,6 +976,17 @@ def test_labels_and_score():
     all_fail = {t: {"verdict": "FAIL"} for t in mine}
     ok("kappa is None when chance alone predicts every name",
        rv.score(all_fail, all_fail)["setup"]["kappa"] is None)
+    pm = rv.pass_mark(sc)
+    ok("the pass mark fails a low kappa and a third of setups missed",
+       pm["result"] == "fail" and pm["missed_setup_pct"] == 33.3 and pm["kappa"] == 0.2)
+    ok("perfect agreement passes", rv.pass_mark(rv.score(mine, mine))["result"] == "pass")
+    edge = {"verdict": {"kappa": 0.4}, "setup": {"mine": 20, "missed_setup": ["X"] * 3}}
+    ok("the pass mark's edges count: kappa 0.4 and 15% missed pass",
+       rv.pass_mark(edge)["result"] == "pass")
+    edge["setup"]["missed_setup"] = ["X"] * 4
+    ok("16 of 20 kept, 20% missed, fails", rv.pass_mark(edge)["result"] == "fail")
+    ok("no setups is inconclusive",
+       rv.pass_mark(rv.score(all_fail, all_fail))["result"] == "inconclusive")
 
 
 def test_payload_from_frame_matches_scan():
@@ -1100,6 +1111,9 @@ def test_bench_score_command():
                and out["verdict"]["n"] == 2 and "kappa" in out["setup"])
             ok("setups are listed under the tier the detector gives them now",
                out["setups_by_tier_now"] == {now["AAA"]: ["AAA"]})
+            ok("the score carries the pass mark",
+               out["pass_mark"]["result"] in ("pass", "fail", "inconclusive")
+               and out["pass_mark"]["setups"] == 1)
             ok("a folder that holds a review is not reused",
                cli.main(["bench-score", "--date", "s1", "--bench", str(bench)]) == 2)
         finally:
@@ -1186,6 +1200,287 @@ def test_bench_merge_command():
            rc == 0 and bn.read_bench_labels(bench)["BBB"] == {"ticker": "BBB", "verdict": "PASS"})
 
 
+def _sl_diag(rows: list) -> pd.DataFrame:
+    """A hand-built diagnostics frame: each row ``(ticker, vs_pivot_pct, rs)`` plus any
+    overrides in a fourth dict."""
+    out = []
+    for r in rows:
+        t, vs, rs = r[:3]
+        out.append({"ticker": t, "vs_pivot_pct": vs, "rs": rs, "pivot": 100.0, "n_legs": 3,
+                    "earnings_in": 60, **(r[3] if len(r) > 3 else {})})
+    return pd.DataFrame(out)
+
+
+def test_shortlist_reasons():
+    """Plan 2026-11-30 §3.6: each reason a name is left out, at its boundaries."""
+    import datetime as dt
+    from src.stock_screener.hunt import shortlist as sh
+    today = dt.date(2026, 10, 23)
+    diag = _sl_diag([
+        ("AT5", 5.0, 80), ("OVER5", 5.01, 80), ("ATM5", -5.0, 80), ("UNDER5", -5.01, 80),
+        ("NOPIV", None, 80), ("E21", 1.0, 80, {"earnings_in": 21}),
+        ("E22", 1.0, 80, {"earnings_in": 22}), ("BRONCO", 1.0, 80), ("EXPAND", 1.0, 80),
+        ("B200", 6.0, 80),
+        ("SEEN", 0.5, 80, {"pivot": 100.5}), ("DRIFT", 0.5, 80, {"pivot": 100.51}),
+        ("LEGS", 0.5, 80, {"n_legs": 4}), ("OLDNO", 0.5, 80), ("FRESHNO", 0.5, 80),
+        ("YES", 0.5, 80)])
+    verdicts = {"BRONCO": {"verdict": "FAIL", "notes": "DQ:bronco; stop inside one day"},
+                "B200": {"verdict": "FAIL", "notes": "DQ:below-200; closed below the 200-day"},
+                "EXPAND": {"verdict": "FAIL", "notes": "DQ:expanding; last leg deeper"}}
+
+    def no(t, days, pivot=100.0, legs=3, decision="no"):
+        when = (today - dt.timedelta(days=days)).isoformat()
+        return {"ticker": t, "hunt_date": when, "decision": decision, "pivot": pivot,
+                "n_legs": legs, "decided_at": when}
+    decisions = pd.DataFrame([no("SEEN", 7), no("DRIFT", 7), no("LEGS", 7),
+                              no("OLDNO", 7 * sh.NO_EXPIRY_WEEKS), no("FRESHNO", 55),
+                              no("YES", 7, decision="yes")], columns=sh.DECISION_COLUMNS)
+    sl = sh.shortlist(diag, verdicts, decisions, today=today)
+    why = dict(zip(sl["ticker"], sl["reason"]))
+    ok("exactly +5% is in the buy zone, just over is past",
+       why["AT5"] == "" and why["OVER5"] == "past")
+    ok("exactly -5% is close enough, just under or no pivot is below",
+       why["ATM5"] == "" and why["UNDER5"] == "below" and why["NOPIV"] == "below")
+    ok("earnings in 21 days is left out, in 22 days is not",
+       why["E21"] == "earnings" and why["E22"] == "")
+    ok("§6.130: below-200 hides a name, before past; bronco and expanding do not",
+       why["B200"] == "measured" and why["BRONCO"] == "" and why["EXPAND"] == "")
+    ok("a No on a pivot 0.5% away hides the name; 0.51% or a new leg count does not",
+       why["SEEN"] == "seen" and why["DRIFT"] == "" and why["LEGS"] == "")
+    ok("a No expires after NO_EXPIRY_WEEKS; a Yes never hides",
+       why["OLDNO"] == "" and why["FRESHNO"] == "seen" and why["YES"] == "")
+    ok("shown names come first, ranked by distance to the pivot",
+       list(sl["shown"])[:int(sl["shown"].sum())] == [1] * int(sl["shown"].sum())
+       and sl[sl["shown"] == 1]["rank"].tolist() == list(range(1, int(sl["shown"].sum()) + 1))
+       and set(sl.columns) == set(sh.SHORTLIST_COLUMNS))
+
+
+def test_shortlist_cap():
+    """§6.130: with no limit every eligible name is shown, ranked by distance to the pivot
+    and then RS; with a limit set, the rest are ``cap``."""
+    from src.stock_screener.hunt import shortlist as sh
+    rows = [(f"N{i:02d}", round(i * 0.1, 1), 80) for i in range(24)]
+    rows += [("TLO", 2.4, 80), ("THI", -2.4, 90)]
+    rows += [(f"F{i}", 3.0 + i * 0.1, 99) for i in range(4)]
+    sl = sh.shortlist(_sl_diag(rows), {})
+    rank = dict(zip(sl["ticker"], sl["rank"]))
+    ok("no limit: all 30 eligible names are shown",
+       sh.WEEKLY_CAP is None and int(sl["shown"].sum()) == 30)
+    ok("a tie on distance goes to the higher RS", rank["THI"] == 25 and rank["TLO"] == 26)
+    saved = sh.WEEKLY_CAP
+    sh.WEEKLY_CAP = 25
+    try:
+        why = dict(zip(*[sh.shortlist(_sl_diag(rows), {})[c] for c in ("ticker", "reason")]))
+    finally:
+        sh.WEEKLY_CAP = saved
+    ok("with a limit of 25, 30 eligible names give 5 cap and the tie stays with RS",
+       list(why.values()).count("cap") == 5 and why["THI"] == "" and why["TLO"] == "cap")
+
+
+def test_area_drift():
+    """Plan 2026-11-30 §3.6: the final area's drift flag on flat, sliding and unformed
+    areas; the area ends before the breakout bar."""
+    from src.stock_screener.hunt import shortlist as sh
+    idx = pd.bdate_range("2026-10-01", periods=8)
+
+    def frame(closes):
+        c = pd.Series(closes, index=idx[:len(closes)], dtype=float)
+        return pd.DataFrame({"High": c + 0.5, "Low": c - 0.5, "Close": c})
+    flat = frame([100, 100, 100, 101, 100, 101, 100, 100.5])
+    slide = frame([106, 106, 106, 105, 104, 103, 102, 100])
+    jump = frame([106, 105, 104, 103, 102, 100, 112])
+    area = {"final_area": "tight", "area_bars": 5}
+    ok("a flat area is pausing", sh.area_drift(flat, area) == "pausing")
+    ok("a sliding area is drifting", sh.area_drift(slide, area) == "drifting")
+    ok("no area is not formed",
+       sh.area_drift(slide, {"final_area": "not_formed"}) == "not_formed"
+       and sh.area_drift(slide, None) == "not_formed")
+    ok("the area ends before the breakout bar",
+       sh.area_drift(jump, {**area, "breakout_bar_date": idx[6]}) == "drifting"
+       and sh.area_drift(jump, area) == "pausing")
+
+
+def test_shortlist_labels_and_score():
+    """Plan 2026-11-30 §3.6: the benchmark join leaves out hand picks and other scans;
+    the score gives Yes rates, misses and coverage."""
+    from src.stock_screener.hunt import shortlist as sh
+    sl = pd.DataFrame({"ticker": ["A", "B", "C", "D", "E", "F", "G"],
+                       "shown": [1, 1, 1, 0, 0, 0, 0],
+                       "reason": ["", "", "", "cap", "measured", "past", "below"]})
+    man = pd.DataFrame({"ticker": ["A", "B", "C", "D", "E", "F", "G"],
+                        "scan_date": ["d1"] * 6 + ["d0"],
+                        "source": ["bench-draw x", "hand-pick likely PASS"] + ["bench-draw x"] * 5})
+    labels = {t: {"verdict": v} for t, v in
+              zip("ABCDEFG", ["PASS", "PASS", "FAIL", "PASS", "PASS-", "PASS", "PASS"])}
+    j = sh.join_labels(sl, man, labels, "d1")
+    ok("a hand pick and a name from another scan stay unlabelled",
+       j["label"].tolist() == ["PASS", "", "FAIL", "PASS", "PASS-", "PASS", ""]
+       and j["pick"].tolist() == [0, 1, 0, 0, 0, 0, 0])
+    w = sh.score_week(j, ("PASS", "PASS-"))
+    ok("Yes rates among shown and left-out labelled names",
+       w["labelled_shown"] == 2 and w["yes_rate_shown"] == 50.0
+       and w["labelled_out"] == 3 and w["yes_rate_out"] == 100.0)
+    ok("every left-out Yes is a miss; only cap is real",
+       [(m["ticker"], m["reason"], m["real"]) for m in w["misses"]]
+       == [("D", "cap", True), ("E", "measured", False), ("F", "past", False)])
+    ok("groups under 15 labels are flagged", w["low_coverage"] == ["shown", "out"])
+    def wk(rows):
+        return pd.DataFrame(rows, columns=["ticker", "shown", "reason", "label"])
+    weeks = {"d1": wk([("SH", 0, "below", "PASS"), ("LO", 0, "earnings", "PASS-"),
+                       ("LE", 0, "below", "PASS"), ("ST", 0, "below", "PASS-"),
+                       ("PA", 0, "past", "PASS"), ("FA", 0, "below", "FAIL")]),
+             "d2": wk([("SH", 0, "below", ""), ("LO", 0, "past", ""), ("ST", 0, "below", ""),
+                       ("PA", 0, "past", "")]),
+             "d3": wk([("SH", 1, "", ""), ("LO", 1, "", ""), ("ST", 0, "earnings", "")])}
+    got = {f["ticker"]: (f["status"], f["at"]) for f in sh.follow_hidden(weeks, ("PASS", "PASS-"))}
+    ok("a hidden setup is shown later, lost to past first, left, or still hidden",
+       got == {"SH": ("shown", "d3"), "LO": ("lost", "d2"), "LE": ("left", "d2"),
+               "ST": ("still_hidden", None)})
+    f = sh.follow_hidden(weeks, ("PASS", "PASS-"))
+    pm = sh.pass_marks({"d1": {**w, "names": 7}}, f)
+    ok("pass marks: fewer shown than names, and at most a quarter lost",
+       pm["load_ok"] and pm["lost_share"] == 0.25 and pm["lost_ok"] and pm["result"] == "pass"
+       and not sh.pass_marks({"d1": {**w, "names": 3}}, f)["load_ok"]
+       and sh.pass_marks({"d1": {**w, "names": 7}}, [])["result"] == "fail")
+    sl2 = pd.DataFrame({"ticker": ["A", "B"], "shown": [1, 1], "reason": ["", ""],
+                        "pivot": [10.0, 20.0], "n_legs": [2, 3], "label": ["PASS-", "FAIL"]})
+    ok("the carry-over replay turns shown non-Yes names into a No",
+       sh.carry_decisions(sl2, ("PASS", "PASS-"), "d1")[["ticker", "decision", "pivot"]]
+       .to_dict("records") == [{"ticker": "B", "decision": "no", "pivot": 20.0}])
+
+
+def test_shortlist_score_command():
+    """Plan 2026-11-30 §3.2: shortlist-score reads replay folders and writes the score."""
+    import json
+    cli = _cli()
+    if cli is None:
+        return
+    saved = pl.HUNT_DIR
+    with tempfile.TemporaryDirectory() as td:
+        pl.HUNT_DIR = Path(td) / "hunt"
+        try:
+            dirs = []
+            for name, shown, reason, labels in (
+                    ("replay-2026-10-09", [1, 0], ["", "below"], ["PASS", "PASS"]),
+                    ("replay-x-2026-10-16", [1, 1], ["", ""], ["PASS-", ""])):
+                d = Path(td) / name
+                d.mkdir()
+                pd.DataFrame({"ticker": ["A", "B"], "shown": shown, "reason": reason,
+                              "label": labels}).to_csv(d / "shortlist.csv", index=False)
+                dirs += ["--dir", str(d)]
+            rc = cli.main(["shortlist-score", "--date", "sc", *dirs])
+            out = json.loads((pl.HUNT_DIR / "sc" / "shortlist_score.json").read_text())
+            ok("shortlist-score scores each week, follows hidden setups and pools the rates",
+               rc == 0 and set(out["weeks"]) == {"2026-10-09", "2026-10-16"}
+               and out["weeks"]["2026-10-16"]["labelled_out"] == 0
+               and [(f["ticker"], f["status"]) for f in out["followed"]] == [("B", "shown")]
+               and out["pass_marks"]["yes_rate_shown"] == 100.0
+               and out["pass_marks"]["yes_rate_out"] == 100.0
+               and not out["pass_marks"]["load_ok"]
+               and out["pass_marks"]["result"] == "fail")
+        finally:
+            pl.HUNT_DIR = saved
+
+
+def test_read_decisions_and_areas():
+    """Plan 2026-11-30 §4: the Triage tab's decisions and the Pi's pulled copy read as one
+    table, the latest answer per ticker and hunt winning; scan payloads give each name's
+    final area and drift."""
+    from src.stock_screener.hunt import shortlist as sh
+    cols = ",".join(sh.DECISION_COLUMNS)
+    with tempfile.TemporaryDirectory() as td:
+        a, b = Path(td) / "decisions.csv", Path(td) / "decisions.pi.csv"
+        a.write_text(f"{cols}\nAAA,2026-10-09,no,10,3,2026-10-10T01:00:00\n"
+                     f"BBB,2026-10-09,maybe,10,3,2026-10-10T01:00:00\n", encoding="utf-8")
+        b.write_text(f"{cols}\nAAA,2026-10-09,yes,10,3,2026-10-11T01:00:00\n"
+                     f"CCC,2026-10-09,watch,20,2,2026-10-10T01:00:00\n", encoding="utf-8")
+        d = sh.read_decisions([a, b, Path(td) / "missing.csv"])
+        got = dict(zip(d["ticker"], d["decision"]))
+        ok("the latest answer wins, an unknown answer and a missing file are skipped",
+           got == {"AAA": "yes", "CCC": "watch"} and list(d.columns) == sh.DECISION_COLUMNS)
+        ok("no files read as no decisions", sh.read_decisions([]).empty)
+    b2 = _bundle()
+    pay = b2.result.payloads
+    pay["AAA"]["vcp"]["final_area"] = "tight"
+    areas = sh.areas_from(pay, ["AAA", "NOPE"])
+    ok("a payload gives its final area and drift; a ticker with none is left out",
+       set(areas) == {"AAA"} and areas["AAA"][0] == "tight"
+       and areas["AAA"][1] in ("pausing", "drifting", "not_formed"))
+
+
+def test_shortlist_command():
+    """Plan 2026-11-30 §4: `hunt shortlist` writes the week's shortlist.csv, a No on an
+    unchanged base hides that name next week, and `news` reads the shown names."""
+    import json
+    cli = _cli()
+    if cli is None:
+        return
+    from src.stock_screener.hunt import news as nw
+    from src.stock_screener.hunt import shortlist as sh
+    b = _bundle()
+    saved = pl.HUNT_DIR, pl.load_scan, nw.fetch_news, nw.write_news
+    asked = []
+    with tempfile.TemporaryDirectory() as td:
+        pl.HUNT_DIR = Path(td) / "hunt"
+        pl.load_scan = lambda *a, **k: b
+        nw.fetch_news = lambda tickers, limit=12: (
+            asked.extend(tickers) or {t: {"headlines": [], "errors": []} for t in tickers})
+        nw.write_news = lambda d, news: list(news)
+        try:
+            d = pl.hunt_dir("2026-08-23")
+            pl.diagnostics(b, pl.candidates(b)).to_csv(d / "diagnostics.csv", index=False)
+            pl.append_verdicts(d / "verdicts.csv", [{"ticker": t, "verdict": "FAIL",
+                                                     "notes": "DQ:expanding; deeper"}
+                                                    for t in ("AAA", "BBB", "DDD", "EEE")])
+            ok("shortlist runs", cli.main(["shortlist", "--date", "2026-08-23"]) == 0)
+            sl = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
+            first = sl[sl["shown"] == 1].iloc[0]
+            ok("every name has a row; a rules FAIL that is not below-200 still shows",
+               len(sl) == 4 and int(sl["shown"].sum()) >= 1)
+            (pl.HUNT_DIR / sh.DECISIONS_CSV).write_text(
+                ",".join(sh.DECISION_COLUMNS) + "\n"
+                f"{first['ticker']},2026-08-16,no,{first['pivot']},{first['n_legs']},"
+                "2026-08-16T20:00:00\n", encoding="utf-8")
+            cli.main(["shortlist", "--date", "2026-08-23"])
+            sl2 = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
+            why = dict(zip(sl2["ticker"], sl2["reason"]))
+            ok("last week's No on the same base hides the name", why[first["ticker"]] == "seen")
+            cli.main(["news", "--date", "2026-08-23"])
+            ok("news reads the shown names", sorted(asked) ==
+               sorted(sl2.loc[sl2["shown"] == 1, "ticker"]))
+        finally:
+            pl.HUNT_DIR, pl.load_scan, nw.fetch_news, nw.write_news = saved
+
+
+def test_report_shortlist():
+    """Plan 2026-11-30 §4: the report counts what the shortlist hid and lists the shown
+    names, with the user's Yes names once their decisions are pulled."""
+    import json
+    from src.stock_screener.hunt import shortlist as sh
+    from src.stock_screener.hunt.report import build_report
+    b = _bundle()
+    diag = pl.diagnostics(b, pl.candidates(b))
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "2026-08-23"
+        d.mkdir()
+        diag.to_csv(d / "diagnostics.csv", index=False)
+        pl.append_verdicts(d / "verdicts.csv", [{"ticker": "AAA", "verdict": "PASS",
+                                                 "notes": "n"}])
+        (d / "meta.json").write_text(json.dumps({"scan_time": "2026-08-23 15:50"}))
+        ok("no shortlist.csv, no Shortlist section",
+           "Shortlist <span" not in build_report(d).read_text(encoding="utf-8"))
+        sl = sh.shortlist(diag, {})
+        sl.to_csv(d / "shortlist.csv", index=False)
+        t = sl.loc[sl["shown"] == 1, "ticker"].iloc[0]
+        (Path(td) / sh.DECISIONS_CSV).write_text(
+            ",".join(sh.DECISION_COLUMNS) + f"\n{t},2026-08-23,yes,1,2,2026-08-24T10:00:00\n",
+            encoding="utf-8")
+        html = build_report(d).read_text(encoding="utf-8")
+        ok("the Shortlist section lists the shown names and the user's Yes names",
+           "Shortlist <span" in html and f"Your Yes names: <b>{t}</b>" in html
+           and f"({int(sl['shown'].sum())} of {len(sl)})" in html)
+
+
 def test_review_images():
     """The review charts need matplotlib, which the Pi image doesn't carry: this test
     runs where the hunt runs."""
@@ -1231,6 +1526,14 @@ if __name__ == "__main__":
     test_bench_score_command()
     test_bench_merge_answers()
     test_bench_merge_command()
+    test_shortlist_reasons()
+    test_shortlist_cap()
+    test_area_drift()
+    test_shortlist_labels_and_score()
+    test_shortlist_score_command()
+    test_read_decisions_and_areas()
+    test_shortlist_command()
+    test_report_shortlist()
     test_review_images()
     test_report_builds()
     test_narrative_markdown()

@@ -355,3 +355,84 @@ def test_hunt_page_status_poll_done():
 if __name__ == "__main__":
     from tests.cockpit._common import run_suite
     raise SystemExit(run_suite(globals(), "hunt page"))
+
+
+# ---- the Triage tab (plan 2026-11-30 §4) ------------------------------------------- #
+def _write_shortlist(h) -> "list":
+    """The hunt folder's shortlist.csv from its diagnostics; returns the shown tickers in
+    rank order."""
+    import pandas as pd
+    from src.stock_screener.hunt import shortlist as sh
+    diag = pd.read_csv(h.path / "diagnostics.csv")
+    sl = sh.shortlist(diag, {})
+    sl.to_csv(h.path / "shortlist.csv", index=False)
+    return list(sl.loc[sl["shown"] == 1, "ticker"])
+
+
+def test_triage_view_decisions():
+    """Two names answered in turn both stay in the file; answering a name again replaces
+    its row; a bad answer is refused; the queue is the shown names in rank order."""
+    from src.stock_screener.cockpit import triage_view
+    with _HuntDir() as h:
+        shown = _write_shortlist(h)
+        sl = triage_view.load_shortlist(h.path)
+        assert [r["ticker"] for r in triage_view.queue(sl)] == shown, shown
+        assert triage_view.load_shortlist(h.root / "missing") is None
+        path = triage_view.decisions_path()
+        assert path == h.root / "decisions.csv"
+        triage_view.save_decision(path, "AAA", HUNT_DATE, "no", 100.0, 1, now="t1")
+        triage_view.save_decision(path, "BBB", HUNT_DATE, "watch", 101.0, 1, now="t2")
+        triage_view.save_decision(path, "AAA", HUNT_DATE, "yes", 100.0, 1, now="t3")
+        made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
+        assert made == {"AAA": "yes", "BBB": "watch"}, made
+        assert path.read_text(encoding="utf-8").count("AAA") == 1
+        for bad in (("AAA", "maybe"), ("", "no")):
+            try:
+                triage_view.save_decision(path, bad[0], HUNT_DATE, bad[1], 1, 1)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{bad} was accepted")
+        assert triage_view.area_text("tight", "drifting") == "tight area, drifting"
+        assert triage_view.area_text("not_formed", "not_formed") == "no final tight area yet"
+
+
+def test_hunt_page_triage():
+    """The Triage tab steps the shown names with the scan's chart, saves Yes / Watch / No
+    and moves on, and never shows the rules review's verdict or notes."""
+    with _HuntDir() as h:
+        shown = _write_shortlist(h)
+        assert len(shown) >= 2, shown
+        payload = _payload(100.0, 102.0)
+        with patch.object(hunt_view, "latest_payloads", return_value={shown[0]: payload}):
+            at = _apptest()
+            if at is None:
+                return
+            at.run()
+            assert not at.exception, at.exception
+            tab = at.tabs[0]
+            text = " ".join(str(m.value) for m in list(tab.markdown) + list(tab.caption))
+            assert f"1 of {len(shown)} · **{shown[0]}**" in text, text[:600]
+            assert "0 of" in text and "answered" in text
+            assert "PASS" not in text and "FAIL" not in text and "tight" not in text.replace(
+                "tight area", ""), "no rules verdict or note on the Triage tab"
+            assert at.get("plotly_chart"), "the scan's chart with leg lines"
+            at.button(key="tri_no").click().run()
+            assert not at.exception, at.exception
+            from src.stock_screener.cockpit import triage_view
+            made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
+            assert made == {shown[0]: "no"}, made
+            text = " ".join(str(m.value) for m in list(at.tabs[0].markdown))
+            assert f"2 of {len(shown)} · **{shown[1]}**" in text, text[:400]
+
+
+def test_hunt_page_triage_without_shortlist():
+    """A hunt from before the shortlist says so on the Triage tab and still reviews."""
+    with _HuntDir():
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        assert any("no shortlist" in str(i.value) for i in at.tabs[0].info)
+        assert "1 of 4 · buy zone · **AAA**" in _rendered_text(at)

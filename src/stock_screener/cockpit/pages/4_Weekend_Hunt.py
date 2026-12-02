@@ -4,9 +4,11 @@ the hunt PC and review its picks one at a time.
 The hunt itself runs on the Windows PC (scripts/hunt/), which copies each result folder
 to ``data/cockpit/hunt/<date>/`` on the Raspberry Pi. Start writes a request file
 (``hunt_request``) that a script on the PC checks for over ssh. This page reads those
-folders. For every PASS ticker, group by group, it shows the chart, the verdict, the
-Step-2 fundamentals, the entry numbers and the catalyst summary, with an Add-to-watchlist
-button. Step 4 stays with the user: nothing here places or submits an order.
+folders. The Triage tab steps through the hunt's shortlist one chart at a time for the
+user's Yes, Watch or No (``triage_view``), with no rules verdict in sight. The Review tab
+shows every PASS ticker, group by group, with the chart, the verdict, the Step-2
+fundamentals, the entry numbers and the catalyst summary, and an Add-to-watchlist button.
+Step 4 stays with the user: nothing here places or submits an order.
 
 Run the app from the project root: ``streamlit run src/stock_screener/cockpit/app.py`` and
 pick "Weekend Hunt" from the page nav.
@@ -27,8 +29,10 @@ import streamlit.components.v1 as components  # noqa: E402
 from streamlit.errors import StreamlitAPIException  # noqa: E402
 
 from src.stock_screener.cockpit import advisories  # noqa: E402 (chart marks)
+from src.stock_screener.cockpit import bench_view  # noqa: E402 (the chart window)
 from src.stock_screener.cockpit import hunt_view  # noqa: E402 (module import: tests can replace it)
 from src.stock_screener.cockpit import scan_worker  # noqa: E402
+from src.stock_screener.cockpit import triage_view  # noqa: E402
 from src.stock_screener.cockpit.charts import build_chart  # noqa: E402
 from src.stock_screener.cockpit.export import load_watchlist, watchlist_tickers  # noqa: E402
 from src.stock_screener.cockpit import cache  # noqa: E402
@@ -70,6 +74,20 @@ def _rerun_app() -> None:
 # ---- callbacks: a click MUST change state before the header renders ------------------ #
 def _go(delta: int, n: int) -> None:
     st.session_state["hunt_idx"] = (int(st.session_state.get("hunt_idx", 0)) + delta) % n
+
+
+def _tri_go(delta: int, n: int) -> None:
+    st.session_state["tri_idx"] = (int(st.session_state.get("tri_idx", 0)) + delta) % n
+
+
+def _tri_cb(decision: str, row: dict, hunt_date: str, n: int) -> None:
+    try:
+        triage_view.save_decision(triage_view.decisions_path(), row["ticker"], hunt_date,
+                                  decision, row.get("pivot"), row.get("n_legs"))
+    except (OSError, ValueError) as e:
+        st.session_state["tri_msg"] = f"Could not save the answer: {e}"
+        return
+    st.session_state["tri_idx"] = (int(st.session_state.get("tri_idx", 0)) + 1) % n
 
 
 def _start_cb() -> None:
@@ -158,15 +176,92 @@ if state is None:
 
 meta = state.meta
 regime = (meta.get("regime") or {}).get("regime", "?")
+# The verdict counts stay on the Review tab: the Triage tab MUST NOT show the rules' view.
 st.caption(f"Scan of **{str(meta.get('scan_time', ''))[:10]}** · market **{regime}** · "
-           f"{meta.get('n_eligible', len(state.diag_rows))} reviewed · "
-           f":green[PASS {state.n['PASS']}] · :orange[PASS- {state.n['PASS-']}] · "
-           f":red[FAIL {state.n['FAIL']}]")
+           f"{meta.get('n_eligible', len(state.diag_rows))} Tier A names")
 
-tab_review, tab_narr, tab_report = st.tabs(["Review", "Narrative", "Report"])
+tab_triage, tab_review, tab_narr, tab_report = st.tabs(
+    ["Triage", "Review", "Narrative", "Report"])
+
+# ---- Triage: the shortlist, one chart at a time, for Yes / Watch / No ------------------ #
+with tab_triage:
+    sl = triage_view.load_shortlist(hunt_path)
+    if sl is None:
+        st.info("This hunt has no shortlist. Its PASS names are under Review.")
+    else:
+        tq = triage_view.queue(sl)
+        made = triage_view.decided(triage_view.load_decisions(), hunt_date)
+        hid = triage_view.hidden_counts(sl)
+        n_made = sum(1 for r in tq if r["ticker"] in made)
+        st.caption(f"{len(tq)} of {len(sl)} names shown · "
+                   + (("hidden: " + " · ".join(f"{k} {v}" for k, v in hid.items()) + " · ")
+                      if hid else "")
+                   + f"{n_made} of {len(tq)} answered",
+                   help="A name is hidden when it closed under its 200-day during the base, "
+                        "is over 5% past the pivot or over 5% below it, has earnings within "
+                        "21 days, or got your No on the same base in the last 8 weeks. Yes "
+                        "and Watch hide nothing; a No hides the name until its base changes.")
+        if st.session_state.get("tri_msg"):
+            st.error(st.session_state.pop("tri_msg"))
+        if not tq:
+            st.info("Nothing to look at this week: every name was hidden.")
+        else:
+            if st.session_state.get("tri_idx_date") != hunt_date:
+                st.session_state["tri_idx"] = 0
+                st.session_state["tri_idx_date"] = hunt_date
+            tn = len(tq)
+            ti = int(st.session_state.get("tri_idx", 0)) % tn
+            trow = tq[ti]
+            tt = trow["ticker"]
+            drow = next((r for r in state.diag_rows if r["ticker"] == tt), trow)
+            tnums = hunt_view.entry_numbers(drow)
+            tvs = tnums["vs_pivot_pct"]
+            call = triage_view.DECISION_LABEL.get(made.get(tt, ""), "")
+            c_prev, c_head, c_yes, c_watch, c_no, c_next = st.columns(
+                [1, 5, 1, 1, 1, 1], vertical_alignment="center")
+            c_prev.button("◀ Prev", key="tri_prev", on_click=_tri_go, args=(-1, tn),
+                          width="stretch")
+            c_head.markdown(f"#### {ti + 1} of {tn} · **{tt}**"
+                            + (f" {tvs:+.1f}% vs pivot" if tvs is not None else "")
+                            + (f" · your call: **{call}**" if call else ""))
+            for col, dec, label in ((c_yes, "yes", "✅ Yes"), (c_watch, "watch", "👀 Watch"),
+                                    (c_no, "no", "✖ No")):
+                col.button(label, key=f"tri_{dec}", on_click=_tri_cb,
+                           args=(dec, trow, hunt_date, tn), width="stretch",
+                           type="primary" if made.get(tt) == dec else "secondary")
+            c_next.button("Next ▶", key="tri_next", on_click=_tri_go, args=(1, tn),
+                          width="stretch")
+            area = triage_view.area_text(str(trow.get("final_area") or ""),
+                                         str(trow.get("area_drift") or ""))
+            ern, trs, tpiv = tnums["earnings_in"], tnums["rs"], tnums["pivot"]
+            st.caption(" · ".join([
+                area,
+                "earnings n/a" if ern is None else f"earnings in {ern}d",
+                "RS n/a" if trs is None else f"RS {trs:.0f}",
+                "pivot n/a" if tpiv is None else f"pivot {tpiv:.2f}"]))
+            tpay = hunt_view.latest_payloads().get(tt)
+            if tpay is not None and tpay.get("df") is not None:
+                tfig = build_chart(tt, tpay["df"], vcp=tpay.get("vcp"),
+                                   levels=hunt_view.hunt_levels(drow, tpay.get("levels")),
+                                   leg_lines=True,
+                                   lookback_days=bench_view.lookback_days(tpay["df"], tpay))
+                tfig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=24, t=30, b=6))
+                st.plotly_chart(tfig, width="stretch", key="tri_chart")
+            else:
+                tsheet = hunt_view.sheet_for(hunt_path, state, tt)
+                if tsheet:
+                    tpanel = hunt_view.sheet_panel(tsheet[0], tsheet[3])
+                    st.image(tpanel if tpanel is not None else str(tsheet[0]),
+                             width=SHEET_WIDTH)
+                    st.caption("Not in the latest scan: the hunt's chart.")
+                else:
+                    st.info("No chart: this stock is not in the latest scan and the hunt "
+                            "left no sheet for it.")
 
 # ---- Review: one PASS ticker at a time ----------------------------------------------- #
 with tab_review:
+    st.caption(f":green[PASS {state.n['PASS']}] · :orange[PASS- {state.n['PASS-']}] · "
+               f":red[FAIL {state.n['FAIL']}] · the rules review's verdicts")
     picks = hunt_view.ordered_picks(state)
     if not picks:
         st.info("No PASS stocks in this hunt.")

@@ -180,6 +180,10 @@ function Invoke-Hunt {
     if ((Invoke-Bash "$huntSh validate-verdicts --date $Date").Code -ne 0) {
         throw 'the review did not leave one verdict per candidate.'
     }
+    # The week's shortlist: the names the cockpit's Triage tab shows, after the user's Nos.
+    if ((Invoke-Bash "$huntSh shortlist --date $Date").Code -ne 0) {
+        throw 'the shortlist failed.'
+    }
 
     $done = $false
     for ($attempt = 1; $attempt -le $ReviewAttempts -and -not $done; $attempt++) {

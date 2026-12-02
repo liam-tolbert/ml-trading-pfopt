@@ -2,8 +2,10 @@
 (diagnostics.csv + verdicts.csv + meta.json). Self-contained single file:
 Google-Fonts faces with real fallbacks, light/dark via tokens, no JS deps.
 
-Two optional inputs extend it: ``narrative.md`` (the reviewer's written read, rendered
-under "Reviewer's read") and ``charts/`` (each review sheet appended under its verdicts).
+Three optional inputs extend it: ``narrative.md`` (the reviewer's written read, rendered
+under "Reviewer's read"), ``shortlist.csv`` (the names the cockpit's Triage tab shows, with
+the user's decisions once they are pulled) and ``charts/`` (each review sheet appended
+under its verdicts).
 ``mirror_report`` copies the finished page and its sheets to the deliverable folder,
 ``docs/hunt/<date>/`` by default. The print stylesheet lays the page out for a browser's
 own print.
@@ -201,6 +203,55 @@ def _mini_table(rows: List[dict], verdicts: Dict[str, dict],
     return f'<div class="scroll"><table>{head}{body}</table></div>'
 
 
+_BUCKET_WORDS = {"buy_zone": "buy zone", "approaching": "approaching",
+                 "below": "below pivot", "past_entry": "past entry"}
+
+
+def _shortlist_html(hunt_path: Path, catalysts: Dict[str, dict]) -> str:
+    """The "Shortlist" section: how many names each reason hid, the user's Yes names, and
+    one row per shown name with its position, RS, final area, the user's call and
+    the catalyst. Empty when the hunt has no ``shortlist.csv``."""
+    from . import shortlist as sh
+    path = hunt_path / "shortlist.csv"
+    if not path.exists():
+        return ""
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    dec = sh.read_decisions([hunt_path.parent / sh.DECISIONS_CSV,
+                             hunt_path.parent / sh.DECISIONS_PI_CSV])
+    dec = dec[dec["hunt_date"] == hunt_path.name]
+    calls = dict(zip(dec["ticker"], dec["decision"]))
+    shown = sorted((r for r in rows if r.get("shown") == "1"),
+                   key=lambda r: float(r.get("rank") or 0))
+    hidden = " &middot; ".join(f"{k} {n}" for k in sh.REASONS
+                               if (n := sum(1 for r in rows if r.get("reason") == k)))
+    yes = [r["ticker"] for r in shown if calls.get(r["ticker"]) == "yes"]
+    tr = []
+    for r in shown:
+        vs = _opt_float(r.get("vs_pivot_pct"))
+        area = r.get("final_area") or "not_formed"
+        drift = r.get("area_drift") or ""
+        tr.append(
+            f'<tr><td class="n dim">{_esc(str(int(float(r["rank"]))))}</td>'
+            f'<td class="tk">{_esc(r["ticker"])}</td>'
+            f'<td class="n">{"-" if vs is None else f"{vs:+.1f}%"}</td>'
+            f'<td>{_BUCKET_WORDS[pl.bucket(vs)] if vs is not None else "-"}</td>'
+            f'<td class="n">{_f(r.get("rs"), "{:.0f}")}</td>'
+            f'<td>{_esc(area.replace("_", " "))}'
+            f'{", " + _esc(drift) if drift and drift != "not_formed" else ""}</td>'
+            f'<td>{_esc(calls.get(r["ticker"], ""))}</td>'
+            f'<td class="note">{_catalyst_html(catalysts.get(r["ticker"]))}</td></tr>')
+    head = ('<tr><th class="n">#</th><th>Ticker</th><th class="n">vs piv</th><th>Position</th>'
+            '<th class="n">RS</th><th>Final area</th><th>Your call</th><th>Catalyst</th></tr>')
+    body = "".join(tr) or '<tr><td colspan="8" class="dim">none</td></tr>'
+    return (f'<h2>Shortlist <span class="cnt">&middot; the charts the Triage tab shows '
+            f'({len(shown)} of {len(rows)})</span></h2>'
+            f'<p class="method">Hidden: {hidden or "none"}. Your Yes names: '
+            f'<b>{", ".join(_esc(t) for t in yes) or "none yet"}</b> (from the cockpit&rsquo;s '
+            f'Triage tab, once pulled).</p>'
+            f'<div class="scroll"><table>{head}{body}</table></div>')
+
+
 @dataclass
 class HuntState:
     diag_rows: List[dict]           # diagnostics.csv rows, numeric columns coerced
@@ -386,6 +437,7 @@ def build_report(hunt_path: Path, min_fund: int = 0) -> Path:
         ern_tr=ern_tr or '<tr><td colspan="3" class="dim">none inside the window</td></tr>',
         fund_tr=fund_tr, wl_cards=wl_cards, full_tr=full_tr, n_all=len(diag_rows),
         narrative=narrative, sheets=sheets_html,
+        shortlist=_shortlist_html(hunt_path, catalysts),
     )
     out = hunt_path / "report.html"
     out.write_text(page, encoding="utf-8")
@@ -555,6 +607,8 @@ th.n {{ text-align:right; }}
   &rarr; <b>{n_elig} with RS&nbsp;&ge;&nbsp;{min_rs}</b> &rarr; <b>{n_pass} clean</b> after chart review</div>
 
   {narrative}
+
+  {shortlist}
 
   <h2>How to read this</h2>
   <p class="method">Verdicts are Step-3 chart judgments against the SEPA checklist. The mechanical rules applied
