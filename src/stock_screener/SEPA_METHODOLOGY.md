@@ -139,12 +139,13 @@ trader should know the reason before buying:
 
 The numbers above are where a catalyst shows up after the fact (acceleration, raised
 estimates, a report the stock holds). The catalyst is the cause. The weekend hunt reads
-it for every PASS name from the headlines its `news` step fetched (§9): a category, how
-the headlines read (sentiment, a separate fact), a short summary and the sources cited.
+it for every name its shortlist shows, from the headlines its `news` step fetched (§9): a
+category, how the headlines read (sentiment, a separate fact), a short summary and the
+sources cited.
 
 It is a story, and every losing stock has one too. A session asked for a stock's catalyst
 MUST cite a dated source for it and MAY answer "none found". A catalyst is a label on a
-candidate; it MUST NOT change a chart verdict or stand in for a failed check.
+candidate; it MUST NOT change how a chart is judged or stand in for a failed check.
 
 ---
 
@@ -291,16 +292,16 @@ Constants live in `src/stock_screener/cockpit/doctrine.py` unless another module
 | NH/NL breadth | `breadth_store`, regime keys `new_highs`/`new_lows` | Advisory (§6.82) |
 | Step-2 score F (0–8) | `scan._step2_summary`: rev ≥ 20%, EPS ≥ 20%, EPS accel, margin ↑, Code 33, annual EPS ↑, estimates ↑ ≥ 5%, last report held | Never a default gate: thin free data would drop names for missing data (§7, §6.89) |
 | Earnings reaction | `advisories.earnings_reaction`, `EARNINGS_REACTION_PCT` (5%) | The books give no number (§6.87) |
-| Catalyst | `hunt news` fetches each PASS name's headlines; the reviewer writes `catalyst.json` (category, sentiment, summary, cited sources); the Weekend Hunt page and the report show it | A label beside the verdict, never a gate (§6.103, §6.104) |
-| VCP detection | `cockpit/vcp.py` `detect_vcp` (legs from `swings.py`), tiers A/B/C | Looser tightening, one out-of-order leg and 2-week bases on purpose, so it never misses a real base. Unmeasured against the user's hand judgments yet; `hunt bench-score` measures it (§10, §12) |
+| Catalyst | `hunt news` fetches the headlines of each name the shortlist shows; the `/weekend-hunt` skill writes `catalyst.json` (category, sentiment, summary, cited sources); the Weekend Hunt page and the report show it | A label beside the chart, never a gate (§6.103, §6.104) |
+| VCP detection | `cockpit/vcp.py` `detect_vcp` (legs from `swings.py`), tiers A/B/C | Looser tightening, one out-of-order leg and 2-week bases on purpose, so it never misses a real base. `hunt bench-score` measures the tiers on the user's 215 labelled charts: Tier A holds 93 of the 99 setups and all 23 PASS, and half of Tier A is a setup (§10, §12, §6.133) |
 | Books' halving, base length | `advisories.book_tightening` | Numbers only; no verdict (§6.94, §6.100) |
 | Volume dry-up | `advisories.volume_dryup` | Numbers only: doesn't separate good from bad on the benchmark (§6.91, §6.100) |
-| Step-3 chart verdict | `hunt/reviewer.py` `run_rules_review`: the eight-question form is answered from the detector's reads (`cockpit/base_read.py`), and `verdict_from_form` turns it into PASS / PASS- / FAIL. FAIL names one §4 disqualifier (`DQ:` codes); PASS- names caveats (`CAV:`). A swing is wider only above 1.10× the one before. Code also applies closing below the 200-day during the base, a stop inside one typical day, a dry-up ratio of 1.0 or more, and an order ceiling under a full position (5% of equity, the user's choice). Claude's answers (§6.106) stay behind `--reviewer claude` for comparison | Judges the base only: distance to the pivot, F, price, earnings and order size go to the gates (user decision, 2026-10-09). The V and the base count are not read; other setups read as `vcp` or `no_base`. Unmeasured against the user's labels yet; `hunt bench-score` measures it (§12, §6.109, §6.112) |
+| Step-3 chart verdict | The user's, on the Weekend Hunt page's Triage tab: Yes / Watch / No on each chart the weekly shortlist shows (`hunt/shortlist.py`, `cockpit/triage_view.py`). The shortlist hides a Tier A name only for a close under the 200-day in the base, more than 5% past or below the pivot, earnings within 21 days, or the user's No on the same base | No code judges the base. The rules review that wrote PASS / PASS- / FAIL failed the user's labelled test and was removed (§6.127, §6.134) |
 | Shakeouts, V recovery | — | Not built: removed after failing pre-registered checks (§6.92, §6.93, §6.100) |
 | Other setups | none | Parked (`HANDOFF_HISTORY.md`, Ideas) |
 | Breakout volume | `VOL_CONFIRM_RATIO` (1.5×) over `VOL_AVG_DAYS` (50), today excluded; `indicators.volume_ratio` | One rule everywhere |
 | Buy zone | `NO_CHASE_PCT` (pivot to +5%) | `vcp.BUY_ZONE_PCT` (10%) is a tier tolerance, never an entry bound |
-| Earnings window | `EARNINGS_SOON_DAYS` (21) | The app warns; the hunt blocks |
+| Earnings window | `EARNINGS_SOON_DAYS` (21) | The app warns; the hunt's shortlist hides the name |
 | Maximum loss | `MAX_LOSS_FROM_FILL` (10% below the fill) | Same as the book (§6.72) |
 | Default stop | `DEFAULT_STOP_FROM_PIVOT` (7.5%) | Book midpoint of 7–8% |
 | Stop from results | `DERIVED_STOP_*`: half the average win, floor `DERIVED_STOP_FLOOR` | Off until `DERIVED_STOP_MIN_WINS` wins (§6.73, §6.74) |
@@ -317,8 +318,8 @@ Constants live in `src/stock_screener/cockpit/doctrine.py` unless another module
 | Keeping score | Journal page: `trade.build_trade_journal`, `journal_stats`, `loss_adjustment_sweep` | — |
 
 Decisions are made on the settled daily close and act at the next open. The machine sorts and
-warns. The weekend hunt's chart verdicts come from the rules reviewer, but until it passes the
-user's labelled test (HANDOFF §12) the user still judges every chart.
+warns. No code judges a chart: the weekend hunt cuts Tier A to a shortlist by location and
+timing, and the user judges every chart it shows (HANDOFF §8, §6.134).
 
 ---
 

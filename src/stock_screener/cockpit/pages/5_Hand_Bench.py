@@ -2,9 +2,9 @@
 laptop.
 
 The benchmark (hunt/bench.py, tests/fixtures/hand_bench/) is the user's own verdicts on
-frozen charts; ``hunt bench-score`` scores the detector and rules against them. This page
-draws each frozen frame with today's detector, shows nothing of the program's verdict or
-tier, and takes the user's verdict and form answers. They go to
+frozen charts; ``hunt bench-score`` scores the detector's tiers against them. This page
+draws each frozen frame with today's detector, shows nothing of its tier, and takes the
+user's verdict. It goes to
 data/cockpit/bench/answers.csv; ``hunt bench-merge`` on the laptop folds them into
 labels.csv for the commit.
 
@@ -106,7 +106,7 @@ dates = sorted({m["scan_date"] for m in names})
 tcol, pcol, ucol, dcol, xcol = st.columns([2.2, 2, 1.2, 1.2, 1.2], vertical_alignment="center")
 tcol.markdown("### 🏷️ Hand Bench",
               help="Your own verdict on each frozen chart. The detector's legs, pivot and "
-                   "stop are drawn as hints; its verdict and tier are not shown. Answers "
+                   "stop are drawn as hints; its tier is not shown. Answers "
                    "wait in data/cockpit/bench/answers.csv until `hunt bench-merge` folds "
                    "them into the benchmark.")
 pcol.markdown(f"**{done} of {total} labelled**"

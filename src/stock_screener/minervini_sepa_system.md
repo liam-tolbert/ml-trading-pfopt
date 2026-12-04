@@ -157,11 +157,11 @@ entry. Nearly every big winner had a reason institutions wanted it:
 - new management, or a change in the industry that favours the company
 - sometimes only an earnings report that changes what the market expects
 
-**The weekend hunt reads it for every PASS name.** The hunt fetches each name's recent
-headlines and the reviewer writes a catalyst read from them: a category (product,
+**The weekend hunt reads it for every name on the week's shortlist.** The hunt fetches each
+name's recent headlines and Claude writes a catalyst read from them: a category (product,
 contract or approval, management, industry shift, earnings, or none found), how the
 headlines read (the sentiment, a separate fact), a short summary, and the headlines it
-relied on. The **Weekend Hunt** page shows it beside the verdict with links to look
+relied on. The **Weekend Hunt** page shows it under the chart with links to look
 further (Yahoo Finance, SEC filings, Finviz, Google News). The F score catches only a
 catalyst's traces in the numbers. The judgment is still yours: before an entry, write one
 sentence in the journal note answering *why would institutions want this stock now?*
