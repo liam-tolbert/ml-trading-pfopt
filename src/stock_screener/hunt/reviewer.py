@@ -27,7 +27,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
-import random
 import subprocess
 import threading
 import time
@@ -48,6 +47,8 @@ from src.stock_screener.cockpit.indicators import prior_volume_average
 from src.stock_screener.cockpit.vcp import EXPAND_RATIO
 
 from . import pipeline as pl
+# The prompt explains each answer.
+from .bench import FORM
 
 # The model and effort every weekly run uses until the user changes them on purpose.
 REVIEW_MODEL = "claude-opus-5-5"
@@ -61,19 +62,6 @@ TABLE_VERSION = 1
 REVIEW_SUBDIR = "review"
 VOTES_FILE = "votes.jsonl"
 FORM_FILE = "form.csv"
-
-# Each question's answers, mildest first. The prompt explains each one.
-FORM: Dict[str, Tuple[str, ...]] = {
-    "pattern": ("vcp", "cup_with_handle", "flat_base", "double_bottom", "high_tight_flag",
-                "no_base"),
-    "swings_match": ("yes", "no"),
-    "right_side": ("orderly_tightening", "wider_leg", "v_shape"),
-    "final_area": ("tight", "loose", "not_formed"),
-    "volume": ("drying_up", "mixed", "heavy_selling"),
-    "pivot": ("clear", "several", "none"),
-    "character": ("quick_recoveries", "grinding", "wild_swings"),
-    "base_count": ("first_or_second", "third", "fourth_or_later", "cant_tell"),
-}
 
 # When the votes split three ways, the answer that weighs most against the base wins, so
 # a split never produces a milder verdict than one of its votes.
@@ -712,122 +700,6 @@ def _write_form(path: Path, decided: Dict[str, dict], n_answers: Dict[str, int])
                         "swings_seen": json.dumps(fm.get("swings_seen") or []),
                         "needs_check": " | ".join(d["needs_check"]),
                         "answers": n_answers.get(t, 0)})
-
-
-# ---- measuring agreement with the user ------------------------------------ #
-LABEL_COLUMNS = ["ticker", "verdict", *FORM]
-# A setup is a base worth buying at its pivot, caveats or not.
-SETUP_VERDICTS = ("PASS", "PASS-")
-
-
-def label_sample(tickers: List[str], n: int, seed: str) -> List[str]:
-    """``n`` of ``tickers`` picked at random from ``seed``, in their original order; all
-    of them when ``n`` is 0 or at least their count. The same seed picks the same names
-    on every run, so a sample can be drawn before anyone looks at the charts."""
-    if n <= 0 or n >= len(tickers):
-        return list(tickers)
-    keep = set(random.Random(seed).sample(sorted(tickers), n))
-    return [t for t in tickers if t in keep]
-
-
-def read_labels(path: Path) -> Dict[str, dict]:
-    """``ticker -> {column: value}`` from a labels or ``form.csv`` file, blanks dropped.
-    Raises HuntError when the file is missing or has no ticker column, or a cell holds
-    an answer that isn't one of its question's options."""
-    if not path.exists():
-        raise pl.HuntError(f"{path} not found.")
-    with open(path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        if "ticker" not in (reader.fieldnames or []):
-            raise pl.HuntError(f"{path} needs a ticker column.")
-        out = {}
-        for r in reader:
-            row = {k: (r.get(k) or "").strip() for k in LABEL_COLUMNS if (r.get(k) or "").strip()}
-            for k, v in row.items():
-                if k in FORM and v not in FORM[k]:
-                    raise pl.HuntError(f"{path}: {r['ticker']} {k}={v!r} is not one of "
-                                       f"{list(FORM[k])}")
-                if k == "verdict" and v not in pl.VERDICTS:
-                    raise pl.HuntError(f"{path}: {r['ticker']} verdict {v!r}")
-            out[row.get("ticker", "")] = row
-    out.pop("", None)
-    return out
-
-
-def score(mine: Dict[str, dict], theirs: Dict[str, dict]) -> dict:
-    """How often ``theirs`` (the reviewer, or a re-label) agrees with ``mine`` (the user).
-
-    Each question counts only tickers both answered. Returns per-question agreement, the
-    verdict agreement with Cohen's kappa and the confusion table (``mine -> theirs ->
-    count``), and the two costly errors: ``false_pass`` (theirs PASS where mine is not)
-    and ``missed_pass`` (mine PASS where theirs is not).
-
-    ``setup`` is the same comparison with two classes, a setup (``SETUP_VERDICTS``)
-    against FAIL: its kappa, ``missed_setup`` (mine a setup where theirs FAILs) and
-    ``false_setup`` (the reverse)."""
-    out: dict = {"questions": {}}
-    for q in ("verdict", *FORM):
-        both = [t for t in mine if q in mine[t] and q in (theirs.get(t) or {})]
-        agree = sum(mine[t][q] == theirs[t][q] for t in both)
-        out["questions"][q] = {"n": len(both),
-                               "agree_pct": round(100.0 * agree / len(both), 1) if both else None}
-    both = [t for t in mine if "verdict" in mine[t] and "verdict" in (theirs.get(t) or {})]
-    pairs = [(mine[t]["verdict"], theirs[t]["verdict"]) for t in both]
-    conf, kappa = _confusion(pairs, pl.VERDICTS)
-    out["verdict"] = {
-        "n": len(both), "confusion": conf, "kappa": kappa,
-        "false_pass": [t for t in both if theirs[t]["verdict"] == "PASS"
-                       and mine[t]["verdict"] != "PASS"],
-        "missed_pass": [t for t in both if mine[t]["verdict"] == "PASS"
-                        and theirs[t]["verdict"] != "PASS"],
-    }
-    is_setup = {t: (mine[t]["verdict"] in SETUP_VERDICTS,
-                    theirs[t]["verdict"] in SETUP_VERDICTS) for t in both}
-    setup_conf, setup_kappa = _confusion(list(is_setup.values()), (True, False))
-    out["setup"] = {
-        "n": len(both), "mine": sum(m for m, _ in is_setup.values()),
-        "kappa": setup_kappa,
-        "missed_setup": [t for t, (m, th) in is_setup.items() if m and not th],
-        "false_setup": [t for t, (m, th) in is_setup.items() if th and not m],
-    }
-    return out
-
-
-PASS_KAPPA_MIN = 0.4          # HANDOFF §12: the pass mark set before the first score
-PASS_MISSED_SETUP_MAX_PCT = 15.0
-
-
-def pass_mark(sc: dict) -> dict:
-    """The HANDOFF §12 pass mark applied to a ``score`` result: the three-class verdict
-    kappa at least ``PASS_KAPPA_MIN`` and missed setups at most
-    ``PASS_MISSED_SETUP_MAX_PCT`` of the user's setups. ``result`` is "pass", "fail", or
-    "inconclusive" when there is no kappa or the user has no setups."""
-    kappa, mine = sc["verdict"]["kappa"], sc["setup"]["mine"]
-    missed = len(sc["setup"]["missed_setup"])
-    pct = round(100.0 * missed / mine, 1) if mine else None
-    if kappa is None or pct is None:
-        result = "inconclusive"
-    else:
-        result = ("pass" if kappa >= PASS_KAPPA_MIN and pct <= PASS_MISSED_SETUP_MAX_PCT
-                  else "fail")
-    return {"counting": "setup (PASS or PASS-)", "kappa_min": PASS_KAPPA_MIN,
-            "missed_setup_max_pct": PASS_MISSED_SETUP_MAX_PCT, "kappa": kappa,
-            "missed_setup": missed, "setups": mine, "missed_setup_pct": pct,
-            "result": result}
-
-
-def _confusion(pairs: List[tuple], classes: tuple) -> Tuple[dict, Optional[float]]:
-    """The ``mine -> theirs -> count`` table of ``pairs`` over ``classes``, and Cohen's
-    kappa: None with no pairs, or when chance alone predicts every pair."""
-    conf = {a: {b: 0 for b in classes} for a in classes}
-    for a, b in pairs:
-        conf[a][b] += 1
-    n = len(pairs)
-    if not n:
-        return conf, None
-    po = sum(conf[c][c] for c in classes) / n
-    pe = sum(sum(conf[c].values()) * sum(conf[a][c] for a in classes) for c in classes) / n ** 2
-    return conf, (round((po - pe) / (1 - pe), 3) if pe < 1 else None)
 
 
 # ---- small helpers -------------------------------------------------------- #

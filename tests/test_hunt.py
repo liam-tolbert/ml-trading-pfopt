@@ -772,6 +772,7 @@ def test_run_review():
     """The review loop asks each ticker until it has its answers, records every answer
     as it arrives so a rerun resumes, and writes one coded verdict per ticker."""
     import json
+    from src.stock_screener.hunt import bench as bn
     from src.stock_screener.hunt import reviewer as rv
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -825,7 +826,7 @@ def test_run_review():
            pl.validate_verdicts(d / "verdicts.csv", diag) == []
            and all(pl.parse_note_codes(v["verdict"], v["notes"]) == []
                    for v in verdicts.values()))
-        form = rv.read_labels(d / "review" / rv.FORM_FILE)
+        form = bn.read_labels(d / "review" / rv.FORM_FILE)
         ok("form.csv holds the combined answers of the names asked",
            set(form) == {"AAA", "DDD", "EEE"} and form["AAA"]["base_count"] == "first_or_second")
 
@@ -866,6 +867,7 @@ def test_run_rules_review():
     """The rules answer every chart's form from numbers: one answer per ticker, no call,
     the same verdict table and codes as Claude's answers, and a rerun adds nothing."""
     import json
+    from src.stock_screener.hunt import bench as bn
     from src.stock_screener.hunt import reviewer as rv
     b = _bundle()
     diag = pl.diagnostics(b, pl.candidates(b))
@@ -892,7 +894,7 @@ def test_run_rules_review():
            len(lines) == 3 and all(json.loads(x)["model"] == rv.RULES_MODEL
                                    and json.loads(x)["cost_usd"] == 0.0 for x in lines)
            and set(rv.read_votes(d)) == {"AAA", "DDD", "EEE"})
-        form = rv.read_labels(d / "review" / rv.FORM_FILE)
+        form = bn.read_labels(d / "review" / rv.FORM_FILE)
         ok("form.csv holds the answers in the form the labels are scored against",
            set(form) == {"AAA", "DDD", "EEE"} and form["AAA"]["base_count"] == "cant_tell")
         ok("each answered ticker's facts are kept",
@@ -926,67 +928,63 @@ def test_rules_hash_and_scan_read():
     ok("an old payload is re-read with the reads", "final_area" in rv.scan_read(p))
     v = {"final_area": "tight"}
     ok("a current payload is used as stored", rv.scan_read({**p, "vcp": v}) is v)
+
+
+def test_labels_and_sample():
+    """The benchmark's labels are the user's own answers in the form's columns, and the
+    names to label are drawn from a seed. Both lived in the reviewer, with a score of the
+    reviewer's verdicts against the labels, until the rules review was removed (§6.134)."""
+    from src.stock_screener.hunt import bench as bn
     names = [f"T{i}" for i in range(10)]
-    pick = rv.label_sample(names, 4, "2026-10-18")
+    pick = bn.label_sample(names, 4, "2026-10-18")
     ok("the label sample is seeded and keeps the list's order",
-       pick == rv.label_sample(names, 4, "2026-10-18") and len(pick) == 4
+       pick == bn.label_sample(names, 4, "2026-10-18") and len(pick) == 4
        and pick == [t for t in names if t in pick])
-    ok("no sample size means every name", rv.label_sample(names, 0, "x") == names)
-
-
-def test_labels_and_score():
-    """Your own answers, in the same form, are how the reviewer is measured."""
-    from src.stock_screener.hunt import reviewer as rv
+    ok("no sample size means every name", bn.label_sample(names, 0, "x") == names)
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "labels.csv"
         path.write_text("ticker,scan_date,verdict,volume\nAAA,2026-10-16,,\nBBB,,FAIL,mixed\n")
         ok("blank answers are dropped and columns off the form are ignored",
-           rv.read_labels(path) == {"AAA": {"ticker": "AAA"},
+           bn.read_labels(path) == {"AAA": {"ticker": "AAA"},
                                     "BBB": {"ticker": "BBB", "verdict": "FAIL",
                                             "volume": "mixed"}})
         path.write_text("ticker,verdict,volume\nAAA,PASS,dry\n")
-        ok("an answer off the list is refused", _raises(lambda: rv.read_labels(path)))
+        ok("an answer off the list is refused", _raises(lambda: bn.read_labels(path)))
         path.write_text("ticker,verdict\nAAA,BUY\n")
-        ok("a bad verdict is refused", _raises(lambda: rv.read_labels(path)))
-    mine = {"A": {"verdict": "PASS", "volume": "drying_up"},
-            "B": {"verdict": "FAIL", "volume": "mixed"},
-            "C": {"verdict": "PASS-"}, "D": {"verdict": "PASS"}}
-    theirs = {"A": {"verdict": "PASS", "volume": "drying_up"},
-              "B": {"verdict": "PASS", "volume": "drying_up"},
-              "C": {"verdict": "PASS-", "volume": "mixed"}, "D": {"verdict": "FAIL"}}
-    sc = rv.score(mine, theirs)
-    ok("verdict agreement over the names both labelled",
-       sc["questions"]["verdict"] == {"n": 4, "agree_pct": 50.0})
-    ok("a question counts only names both answered",
-       sc["questions"]["volume"] == {"n": 2, "agree_pct": 50.0})
-    ok("an unanswered question has no agreement",
-       sc["questions"]["pivot"] == {"n": 0, "agree_pct": None})
-    ok("false PASS and missed PASS are named",
-       sc["verdict"]["false_pass"] == ["B"] and sc["verdict"]["missed_pass"] == ["D"])
-    ok("the confusion table counts mine -> theirs",
-       sc["verdict"]["confusion"]["FAIL"]["PASS"] == 1
-       and sc["verdict"]["confusion"]["PASS"]["PASS"] == 1)
-    ok("kappa is below the raw agreement", sc["verdict"]["kappa"] == 0.2)
-    ok("perfect agreement is kappa 1", rv.score(mine, mine)["verdict"]["kappa"] == 1.0)
-    ok("a setup is PASS or PASS-, scored with two classes",
-       sc["setup"]["mine"] == 3 and sc["setup"]["missed_setup"] == ["D"]
-       and sc["setup"]["false_setup"] == ["B"])
-    ok("two-class kappa is below zero when the misses outweigh chance",
-       sc["setup"]["kappa"] == -0.333)
-    all_fail = {t: {"verdict": "FAIL"} for t in mine}
-    ok("kappa is None when chance alone predicts every name",
-       rv.score(all_fail, all_fail)["setup"]["kappa"] is None)
-    pm = rv.pass_mark(sc)
-    ok("the pass mark fails a low kappa and a third of setups missed",
-       pm["result"] == "fail" and pm["missed_setup_pct"] == 33.3 and pm["kappa"] == 0.2)
-    ok("perfect agreement passes", rv.pass_mark(rv.score(mine, mine))["result"] == "pass")
-    edge = {"verdict": {"kappa": 0.4}, "setup": {"mine": 20, "missed_setup": ["X"] * 3}}
-    ok("the pass mark's edges count: kappa 0.4 and 15% missed pass",
-       rv.pass_mark(edge)["result"] == "pass")
-    edge["setup"]["missed_setup"] = ["X"] * 4
-    ok("16 of 20 kept, 20% missed, fails", rv.pass_mark(edge)["result"] == "fail")
-    ok("no setups is inconclusive",
-       rv.pass_mark(rv.score(all_fail, all_fail))["result"] == "inconclusive")
+        ok("a bad verdict is refused", _raises(lambda: bn.read_labels(path)))
+        ok("a missing file is refused", _raises(lambda: bn.read_labels(Path(td) / "no.csv")))
+
+
+def test_tier_score():
+    """bench-score's numbers: how the detector's tiers split the user's verdicts (§6.134)."""
+    from src.stock_screener.cockpit import vcp
+    from src.stock_screener.hunt import bench as bn
+    cand = pd.DataFrame({"ticker": ["A1", "A2", "A3", "B1", "B2", "C1"],
+                         "tier": ["A", "A", "A", "B", "B", "C"]})
+    labels = {"A1": {"ticker": "A1", "verdict": "PASS"},
+              "A2": {"ticker": "A2", "verdict": "FAIL"},
+              "A3": {"ticker": "A3"},
+              "B1": {"ticker": "B1", "verdict": "PASS"},
+              "B2": {"ticker": "B2", "verdict": "PASS-"},
+              "C1": {"ticker": "C1", "verdict": "FAIL"}}
+    sc = bn.tier_score(labels, cand)
+    ok("every name is counted, and the labelled ones",
+       sc["names"] == 6 and sc["labelled"] == 5)
+    ok("tiers_now counts the names in each tier", sc["tiers_now"] == {"A": 3, "B": 2, "C": 1})
+    ok("verdicts are counted under each tier, blanks left out",
+       sc["verdicts_by_tier_now"] == {"A": {"PASS": 1, "FAIL": 1},
+                                      "B": {"PASS": 1, "PASS-": 1}, "C": {"FAIL": 1}})
+    ok("setups are PASS and PASS-, listed by tier",
+       sc["setups_by_tier_now"] == {"A": ["A1"], "B": ["B1", "B2"]})
+    ok("a PASS outside tier A is named", sc["pass_outside_tier_a"] == ["B1"])
+    h = bn.detector_hash()
+    ok("the detector hash is stable", h == bn.detector_hash() and len(h) == 12)
+    old = vcp.AREA_RANGE_PCT
+    vcp.AREA_RANGE_PCT = 0.07
+    try:
+        ok("changing a detector constant changes the hash", bn.detector_hash() != h)
+    finally:
+        vcp.AREA_RANGE_PCT = old
 
 
 def test_payload_from_frame_matches_scan():
@@ -1030,7 +1028,6 @@ def test_bench_add_and_draw():
     """§6.113: labelled names join the benchmark with their frames; new names are drawn
     once each across weeks, blank and blind to the tier."""
     from src.stock_screener.hunt import bench as bn
-    from src.stock_screener.hunt import reviewer as rv
     b, early = _bench_bundles()
     with tempfile.TemporaryDirectory() as td:
         bench = Path(td) / "bench"
@@ -1061,7 +1058,7 @@ def test_bench_add_and_draw():
             drawn, _, pools = bn.draw(bench, [b, early], 1, "s", source="test")
         finally:
             pl.payload_from_frame = real
-        first = rv.label_sample(["ZZZ", "DDD", "EEE"], 1, f"s:{bn.session(early)}")[0]
+        first = bn.label_sample(["ZZZ", "DDD", "EEE"], 1, f"s:{bn.session(early)}")[0]
         man = bn.read_manifest(bench)
         ok("the older scan draws first, with its own seed",
            list(drawn["ticker"])[0] == first and list(drawn["scan_date"])[0] == bn.session(early))
@@ -1086,8 +1083,9 @@ def _cli():
 
 
 def test_bench_score_command():
-    """§6.113: bench-score re-reads every frozen frame with today's code, reviews it with
-    the rules and scores the user's answers; a folder that holds a review is not reused."""
+    """§6.113: bench-score re-reads every frozen frame with today's detector and writes
+    how its tiers split the user's verdicts; a folder that holds a score is not reused.
+    Until §6.134 it also ran the rules review on every name and scored its verdicts."""
     import json
     cli = _cli()
     if cli is None:
@@ -1106,15 +1104,17 @@ def test_bench_score_command():
             rc = cli.main(["bench-score", "--date", "s1", "--bench", str(bench)])
             out = json.loads((pl.HUNT_DIR / "s1" / "bench_score.json").read_text())
             now = {r["ticker"]: r["tier"] for r in bn.rebuild(bench)[0].to_dict("records")}
-            ok("bench-score reviews every name and scores the labelled ones",
+            ok("bench-score tiers every name and counts the labelled ones",
                rc == 0 and out["names"] == 3 and out["labelled"] == 2
-               and out["verdict"]["n"] == 2 and "kappa" in out["setup"])
+               and sum(out["tiers_now"].values()) == 3)
             ok("setups are listed under the tier the detector gives them now",
                out["setups_by_tier_now"] == {now["AAA"]: ["AAA"]})
-            ok("the score carries the pass mark",
-               out["pass_mark"]["result"] in ("pass", "fail", "inconclusive")
-               and out["pass_mark"]["setups"] == 1)
-            ok("a folder that holds a review is not reused",
+            ok("the score records the detector's hash and the benchmark it read",
+               out["detector"] == bn.detector_hash() and out["bench"] == str(bench))
+            ok("no review is run: the folder holds the score and the diagnostics only",
+               sorted(p.name for p in (pl.HUNT_DIR / "s1").iterdir())
+               == ["bench_score.json", "diagnostics.csv"])
+            ok("a folder that holds a score is not reused",
                cli.main(["bench-score", "--date", "s1", "--bench", str(bench)]) == 2)
         finally:
             pl.HUNT_DIR, pl._watchlist_tickers = saved
@@ -1535,7 +1535,8 @@ if __name__ == "__main__":
     test_run_review()
     test_run_rules_review()
     test_rules_hash_and_scan_read()
-    test_labels_and_score()
+    test_labels_and_sample()
+    test_tier_score()
     test_payload_from_frame_matches_scan()
     test_bench_add_and_draw()
     test_bench_score_command()

@@ -14,7 +14,6 @@
     python -m src.stock_screener.hunt shortlist [--date ...]
     python -m src.stock_screener.hunt shortlist-replay --scan SCAN.pkl [--scan ...] [--carry] [--prefix P]
     python -m src.stock_screener.hunt shortlist-score --dir REPLAY [--dir ...] [--carry-dir ...]
-    python -m src.stock_screener.hunt score --labels MINE.csv [--against THEIRS.csv] [--date ...]
     python -m src.stock_screener.hunt compare --date A --against B
     python -m src.stock_screener.hunt append-verdicts --file BATCH.csv [--date ...]
     python -m src.stock_screener.hunt validate-verdicts [--date ...]
@@ -36,10 +35,10 @@ decisions.csv and the Pi's copy, decisions.pi.csv. `news` then covers the shown 
 
 The bench-* commands keep the hand-label benchmark (hunt/bench.py): the user's verdicts on
 past charts with each chart's frame frozen in tests/fixtures/hand_bench/. `bench-score`
-re-reads every frame with the current detector and rules and scores them against those
-verdicts. Saved scans are read whatever their age. The cockpit's Hand Bench page writes
-answers to data/cockpit/bench/answers.csv (and pull_scan.sh fetches the Pi's as
-answers.pi.csv); `bench-merge` folds them into labels.csv before the commit.
+re-reads every frame with the current detector and writes how its tiers split those
+verdicts to bench_score.json. Saved scans are read whatever their age. The cockpit's Hand
+Bench page writes answers to data/cockpit/bench/answers.csv (and pull_scan.sh fetches the
+Pi's as answers.pi.csv); `bench-merge` folds them into labels.csv before the commit.
 
 `shortlist-replay` replays the weekly shortlist (hunt/shortlist.py) on saved scans into
 data/cockpit/hunt/replay-<scan date>/, each name joined to its benchmark label;
@@ -182,7 +181,7 @@ def _update_meta(d: Path, fields: dict) -> None:
 def cmd_bench_add(args) -> int:
     bundle = pl.load_scan(Path(args.scan), max_age_days=None)
     labels = Path(args.labels)
-    listed = set(rv.read_labels(labels))
+    listed = set(bn.read_labels(labels))
     added = bn.add(Path(args.bench), bundle, labels, source=labels.as_posix(),
                    skip_known=args.skip_known)
     print(json.dumps({"added": len(added), "skipped": sorted(listed - set(added)),
@@ -208,22 +207,14 @@ def cmd_bench_draw(args) -> int:
 
 def cmd_bench_score(args) -> int:
     d = pl.hunt_dir(args.date or f"bench-{pd.Timestamp.today():%Y-%m-%d}")
-    if (d / "verdicts.csv").exists():
-        raise pl.HuntError(f"{d} already holds a review; name a new --date.")
+    if (d / "bench_score.json").exists():
+        raise pl.HuntError(f"{d} already holds a score; name a new --date.")
     bench = Path(args.bench)
     cand, payloads = bn.rebuild(bench)
     diag = pl.diagnostics(bn.bundle_of(cand, payloads), cand)
     diag.to_csv(d / "diagnostics.csv", index=False)
-    _update_meta(d, {"review": {"reviewer": "rules", "rules": rv.rules_hash(),
-                                "table_version": rv.TABLE_VERSION, "bench": str(bench)}})
-    rv.run_rules_review(d, diag, payloads, log=lambda m: print(m, file=sys.stderr))
-    mine = bn.read_bench_labels(bench)
-    out = {"rules": rv.rules_hash(), "names": len(cand),
-           "labelled": sum("verdict" in r for r in mine.values()),
-           "tiers_now": cand["tier"].value_counts().to_dict(),
-           "setups_by_tier_now": bn.setups_by_tier(mine, cand),
-           **rv.score(mine, bn.reviewer_answers(d))}
-    out["pass_mark"] = rv.pass_mark(out)
+    out = {"detector": bn.detector_hash(), "bench": str(bench),
+           **bn.tier_score(bn.read_bench_labels(bench), cand)}
     (d / "bench_score.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(json.dumps(out, indent=2))
     return 0
@@ -265,7 +256,7 @@ def cmd_shortlist_replay(args) -> int:
                      "names": len(sl),
                      "reasons": {k: int((sl["reason"] == k).sum()) for k in sh.REASONS},
                      "labelled": int((sl["label"] != "").sum())}
-        new = sh.carry_decisions(sl, rv.SETUP_VERDICTS, date) if args.carry else None
+        new = sh.carry_decisions(sl, bn.SETUP_VERDICTS, date) if args.carry else None
         if new is not None and not new.empty:
             decisions = new if decisions.empty else pd.concat([decisions, new],
                                                               ignore_index=True)
@@ -280,11 +271,11 @@ def cmd_shortlist_score(args) -> int:
         sl = pd.read_csv(Path(path) / "shortlist.csv", keep_default_na=False)
         # the folder name ends in the scan date, whatever its prefix
         lists[Path(path).name[-10:]] = sl
-        weeks[Path(path).name[-10:]] = sh.score_week(sl, rv.SETUP_VERDICTS)
-    followed = sh.follow_hidden(lists, rv.SETUP_VERDICTS)
+        weeks[Path(path).name[-10:]] = sh.score_week(sl, bn.SETUP_VERDICTS)
+    followed = sh.follow_hidden(lists, bn.SETUP_VERDICTS)
     carry = [int(pd.read_csv(Path(p) / "shortlist.csv")["shown"].sum())
              for p in (args.carry_dir or [])]
-    out = {"yes": list(rv.SETUP_VERDICTS), "weeks": weeks, "carry_shown": carry,
+    out = {"yes": list(bn.SETUP_VERDICTS), "weeks": weeks, "carry_shown": carry,
            "followed": followed, "pass_marks": sh.pass_marks(weeks, followed)}
     dest = pl.hunt_dir(args.date or f"shortlist-score-{pd.Timestamp.today():%Y-%m-%d}")
     (dest / "shortlist_score.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
@@ -297,14 +288,6 @@ def cmd_bench_merge(args) -> int:
              else [pl.CACHE_DIR / "bench" / f for f in bn.OVERLAY_FILES])
     out = bn.merge_answers(Path(args.bench), paths)
     print(json.dumps(out, indent=2))
-    return 0
-
-
-def cmd_score(args) -> int:
-    d = pl.hunt_dir(args.date)
-    theirs = Path(args.against) if args.against else d / rv.REVIEW_SUBDIR / rv.FORM_FILE
-    print(json.dumps(rv.score(rv.read_labels(Path(args.labels)), rv.read_labels(theirs)),
-                     indent=2))
     return 0
 
 
@@ -457,10 +440,6 @@ def main(argv=None) -> int:
                    help="a replay folder to score; repeat for several weeks")
     p.add_argument("--carry-dir", action="append", default=None,
                    help="a carry-over replay folder, in date order, for the weekly counts")
-    p = sub.add_parser("score"); common(p)
-    p.add_argument("--labels", required=True, help="your answers")
-    p.add_argument("--against", default=None,
-                   help="answers to score (default: the review's form.csv)")
     p = sub.add_parser("compare")
     p.add_argument("--date", required=True)
     p.add_argument("--against", required=True)
@@ -482,7 +461,6 @@ def main(argv=None) -> int:
                 "bench-score": cmd_bench_score, "bench-merge": cmd_bench_merge,
                 "shortlist": cmd_shortlist, "shortlist-replay": cmd_shortlist_replay,
                 "shortlist-score": cmd_shortlist_score,
-                "score": cmd_score,
                 "compare": cmd_compare,
                 "append-verdicts": cmd_append, "validate-verdicts": cmd_validate,
                 "gates": cmd_gates, "news": cmd_news, "report": cmd_report}[args.cmd](args)

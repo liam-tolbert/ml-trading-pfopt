@@ -1,6 +1,6 @@
 """The hand-label benchmark: the user's own verdicts on past charts, with each chart's price
-frame frozen beside them, so the current detector and rules can be scored against them
-at any time.
+frame frozen beside them, so the current detector's tiers can be scored against them at
+any time.
 
     tests/fixtures/hand_bench/
         manifest.csv                         ticker, scan_date, rs, source
@@ -18,19 +18,39 @@ machine that commits.
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import os
+import random
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
 import pandas as pd
 
+from src.stock_screener.cockpit import vcp as vcp_mod
+
 from . import pipeline as pl
-from . import reviewer as rv
+
+# The label form: each question's answers, mildest first.
+FORM: Dict[str, Tuple[str, ...]] = {
+    "pattern": ("vcp", "cup_with_handle", "flat_base", "double_bottom", "high_tight_flag",
+                "no_base"),
+    "swings_match": ("yes", "no"),
+    "right_side": ("orderly_tightening", "wider_leg", "v_shape"),
+    "final_area": ("tight", "loose", "not_formed"),
+    "volume": ("drying_up", "mixed", "heavy_selling"),
+    "pivot": ("clear", "several", "none"),
+    "character": ("quick_recoveries", "grinding", "wild_swings"),
+    "base_count": ("first_or_second", "third", "fourth_or_later", "cant_tell"),
+}
+LABEL_COLUMNS = ["ticker", "verdict", *FORM]
+# A setup is a base worth buying at its pivot, caveats or not.
+SETUP_VERDICTS = ("PASS", "PASS-")
 
 BENCH_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "hand_bench"
 MANIFEST_COLUMNS = ["ticker", "scan_date", "rs", "source"]
-BENCH_LABEL_COLUMNS = ["ticker", "scan_date", *rv.LABEL_COLUMNS[1:]]
+BENCH_LABEL_COLUMNS = ["ticker", "scan_date", *LABEL_COLUMNS[1:]]
 OVERLAY_COLUMNS = [*BENCH_LABEL_COLUMNS, "labelled_at"]
 ANSWER_COLUMNS = BENCH_LABEL_COLUMNS[2:]
 # Under data/cockpit/bench/: the page's own overlay, then the Pi's as pull_scan.sh copies it.
@@ -38,6 +58,40 @@ OVERLAY_FILES = ("answers.csv", "answers.pi.csv")
 # Names Windows refuses as file names, the same rule as tests/vcp_labels.fixture_filename.
 _WIN_RESERVED = ({"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)}
                  | {f"LPT{i}" for i in range(1, 10)})
+
+
+def label_sample(tickers: List[str], n: int, seed: str) -> List[str]:
+    """``n`` of ``tickers`` picked at random from ``seed``, in their original order; all
+    of them when ``n`` is 0 or at least their count. The same seed picks the same names
+    on every run, so a sample can be drawn before anyone looks at the charts."""
+    if n <= 0 or n >= len(tickers):
+        return list(tickers)
+    keep = set(random.Random(seed).sample(sorted(tickers), n))
+    return [t for t in tickers if t in keep]
+
+
+def read_labels(path: Path) -> Dict[str, dict]:
+    """``ticker -> {column: value}`` from a labels file, blanks dropped; only
+    ``LABEL_COLUMNS`` are kept. Raises HuntError when the file is missing or has no
+    ticker column, or a cell holds an answer that isn't one of its question's options."""
+    if not path.exists():
+        raise pl.HuntError(f"{path} not found.")
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        if "ticker" not in (reader.fieldnames or []):
+            raise pl.HuntError(f"{path} needs a ticker column.")
+        out = {}
+        for r in reader:
+            row = {k: (r.get(k) or "").strip() for k in LABEL_COLUMNS if (r.get(k) or "").strip()}
+            for k, v in row.items():
+                if k in FORM and v not in FORM[k]:
+                    raise pl.HuntError(f"{path}: {r['ticker']} {k}={v!r} is not one of "
+                                       f"{list(FORM[k])}")
+                if k == "verdict" and v not in pl.VERDICTS:
+                    raise pl.HuntError(f"{path}: {r['ticker']} verdict {v!r}")
+            out[row.get("ticker", "")] = row
+    out.pop("", None)
+    return out
 
 
 def frame_path(bench: Path, scan_date: str, ticker: str) -> Path:
@@ -69,7 +123,7 @@ def add(bench: Path, bundle: pl.ScanBundle, labels: Path, source: str,
     in the benchmark (without ``skip_known``), or has no payload in the scan."""
     with open(labels, newline="", encoding="utf-8") as f:
         rows = [r for r in csv.DictReader(f) if (r.get("ticker") or "").strip()]
-    rv.read_labels(labels)                       # refuses an answer off the form's lists
+    read_labels(labels)                          # refuses an answer off the form's lists
     if skip_known:
         have = set(read_manifest(bench)["ticker"])
         rows = [r for r in rows if r["ticker"].strip() not in have]
@@ -108,7 +162,7 @@ def draw(bench: Path, bundles: List[pl.ScanBundle], per_scan: int, seed: str,
         pool = cand[(cand["tier"] == "A") & (cand["rs"] >= pl.MIN_RS)
                     & ~cand["ticker"].isin(taken)]
         pools[date] = len(pool)
-        chosen = rv.label_sample(list(pool["ticker"]), per_scan, f"{seed}:{date}")
+        chosen = label_sample(list(pool["ticker"]), per_scan, f"{seed}:{date}")
         taken |= set(chosen)
         picks.append((date, pool[pool["ticker"].isin(chosen)].assign(scan_date=date),
                       payloads))
@@ -154,14 +208,46 @@ def bundle_of(cand: pd.DataFrame, payloads: Dict[str, dict]) -> pl.ScanBundle:
 
 
 def setups_by_tier(labels: Dict[str, dict], cand: pd.DataFrame) -> Dict[str, List[str]]:
-    """The user's setups (``rv.SETUP_VERDICTS``) under the tier the current detector gives
-    them. A setup outside tier A is one the hunt would never review."""
+    """The user's setups (``SETUP_VERDICTS``) under the tier the current detector gives
+    them. A setup outside tier A is one the hunt would never show."""
     tier = dict(zip(cand["ticker"], cand["tier"]))
     out: Dict[str, List[str]] = {}
     for t, row in labels.items():
-        if row.get("verdict") in rv.SETUP_VERDICTS:
+        if row.get("verdict") in SETUP_VERDICTS:
             out.setdefault(tier.get(t, "?"), []).append(t)
     return out
+
+
+def tier_score(labels: Dict[str, dict], cand: pd.DataFrame) -> dict:
+    """How the current detector's tiers split the user's verdicts. ``labels`` is
+    ``read_bench_labels``'s result and ``cand`` is ``rebuild``'s rows.
+
+    Returns ``names`` and ``labelled`` (counts), ``tiers_now`` (``tier -> names``),
+    ``verdicts_by_tier_now`` (``tier -> verdict -> names``, labelled names only),
+    ``setups_by_tier_now`` (``setups_by_tier``) and ``pass_outside_tier_a`` (the PASS
+    names the detector puts in another tier)."""
+    tier = dict(zip(cand["ticker"], cand["tier"]))
+    by_tier: Dict[str, Dict[str, int]] = {}
+    for t, row in labels.items():
+        if "verdict" in row:
+            counts = by_tier.setdefault(tier.get(t, "?"), {})
+            counts[row["verdict"]] = counts.get(row["verdict"], 0) + 1
+    return {"names": len(cand),
+            "labelled": sum("verdict" in r for r in labels.values()),
+            "tiers_now": {k: int(n) for k, n in cand["tier"].value_counts().items()},
+            "verdicts_by_tier_now": by_tier,
+            "setups_by_tier_now": setups_by_tier(labels, cand),
+            "pass_outside_tier_a": sorted(t for t, r in labels.items()
+                                          if r.get("verdict") == "PASS"
+                                          and tier.get(t, "?") != "A")}
+
+
+def detector_hash() -> str:
+    """Short hash of the detector's constants (every upper-case name in ``cockpit.vcp``).
+    Two scores with the same hash were tiered by the same numbers."""
+    consts = {k: getattr(vcp_mod, k) for k in dir(vcp_mod) if k.isupper()}
+    blob = json.dumps(consts, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
 def _scan_order(rows: List[dict]) -> List[dict]:
@@ -199,8 +285,8 @@ def _append(path: Path, columns: List[str], rows: List[dict]) -> None:
 
 
 def read_bench_labels(bench: Path) -> Dict[str, dict]:
-    """The benchmark's answers, as ``rv.read_labels`` reads any labels file."""
-    return rv.read_labels(bench / "labels.csv")
+    """The benchmark's answers, as ``read_labels`` reads any labels file."""
+    return read_labels(bench / "labels.csv")
 
 
 def read_label_rows(path: Path) -> List[dict]:
@@ -208,11 +294,11 @@ def read_label_rows(path: Path) -> List[dict]:
     ``OVERLAY_COLUMNS`` present (blank when the file lacks it) and stripped. A row with
     no ticker is dropped. A missing file reads as no rows.
 
-    ``rv.read_labels`` validates the answers first, so a bad one raises HuntError here
+    ``read_labels`` validates the answers first, so a bad one raises HuntError here
     too; it is not used for the rows because it keeps only the form's columns."""
     if not path.exists():
         return []
-    rv.read_labels(path)
+    read_labels(path)
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{k: (r.get(k) or "").strip() for k in OVERLAY_COLUMNS}
                 for r in csv.DictReader(f)]
@@ -274,7 +360,7 @@ def merge_answers(bench: Path, answers: List[Path]) -> dict:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         write_rows(tmp, BENCH_LABEL_COLUMNS, rows)
-        rv.read_labels(tmp)
+        read_labels(tmp)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -292,12 +378,3 @@ def write_rows(path: Path, columns: List[str], rows: List[dict]) -> None:
         w = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
-
-
-def reviewer_answers(hunt_path: Path) -> Dict[str, dict]:
-    """The rules review's answers in ``hunt_path``, with the verdict from verdicts.csv. A
-    name that failed on a measurement has a verdict there and no row in form.csv, and
-    MUST still count."""
-    form = rv.read_labels(hunt_path / rv.REVIEW_SUBDIR / rv.FORM_FILE)
-    return {t: {**form.get(t, {"ticker": t}), "verdict": v["verdict"]}
-            for t, v in pl.read_verdicts(hunt_path / "verdicts.csv").items()}

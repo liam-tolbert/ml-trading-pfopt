@@ -22,12 +22,11 @@ import pandas as pd
 from src.stock_screener.cockpit import cache
 from src.stock_screener.hunt import bench as bn
 from src.stock_screener.hunt import pipeline as pl
-from src.stock_screener.hunt import reviewer as rv
 
 CHART_BARS = 185          # the daily bars the hunt's review sheets show; used when no base is read
 LEAD_IN_WEEKS = 8         # enough of the run before the base to see it formed after an advance
 MIN_WINDOW_WEEKS = 16     # a three-week base still shows its advance and the 50-day around it
-QUESTIONS = list(rv.FORM)
+QUESTIONS = list(bn.FORM)
 
 
 # ---- where things are -------------------------------------------------------- #
@@ -117,8 +116,8 @@ def save_answer(bench: Path, path: Path, ticker: str, verdict: str,
     if verdict not in pl.VERDICTS:
         raise ValueError(f"verdict {verdict!r} is not one of {list(pl.VERDICTS)}")
     for q, a in (form or {}).items():
-        if q not in rv.FORM or (a and a not in rv.FORM[q]):
-            raise ValueError(f"{q}={a!r} is not one of {list(rv.FORM.get(q, ()))}")
+        if q not in bn.FORM or (a and a not in bn.FORM[q]):
+            raise ValueError(f"{q}={a!r} is not one of {list(bn.FORM.get(q, ()))}")
     base = baseline(bench)
     if ticker not in base:
         raise ValueError(f"{ticker} is not in the benchmark")
