@@ -3,7 +3,7 @@
 A hunt result is a folder ``data/cockpit/hunt/<date>/`` the hunt PC pushes to the Pi
 (diagnostics.csv, shortlist.csv, meta.json, narrative.md, catalyst.json, report.html,
 charts/). This module finds those folders, gives the page each name's entry numbers,
-levels and review sheet, leaves a request for the hunt PC and reads its status
+levels and chart sheet, leaves a request for the hunt PC and reads its status
 (``hunt_request``), and adds a stock to the watchlist. The names the page steps through
 come from ``triage_view``.
 """
@@ -20,10 +20,10 @@ from src.stock_screener.cockpit.export import (load_watchlist, make_entry, merge
                                                 save_watchlist, watchlist_tickers)
 from src.stock_screener.hunt import pipeline as pl
 from src.stock_screener.hunt.report import (HuntState, load_catalysts,  # noqa: F401 (re-export)
-                                            load_state, review_sheets)
+                                            load_state, chart_sheets)
 
 HUNT_DATE_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-SHEET_PANELS = 4             # a review sheet is a 2×2 grid
+SHEET_PANELS = 4             # a chart sheet is a 2×2 grid
 _IMG_RX = re.compile(r'<img\s[^>]*src="charts/([^"]+)"[^>]*>')
 
 
@@ -73,9 +73,9 @@ def _earnings_in(row: dict) -> Optional[int]:
 
 def sheet_for(hunt_path: Path, state: HuntState,
               ticker: str) -> Optional[Tuple[Path, int, int, Optional[int]]]:
-    """``(png, sheet_no, n_sheets, panel_index)`` of the review sheet listing ``ticker``,
+    """``(png, sheet_no, n_sheets, panel_index)`` of the chart sheet listing ``ticker``,
     or None when no sheet lists it. A sheet whose ticker list is unknown never matches."""
-    sheets = review_sheets(hunt_path, state.diag_rows)
+    sheets = chart_sheets(hunt_path, state.diag_rows)
     for i, (png, tickers) in enumerate(sheets, start=1):
         if tickers and ticker in tickers:
             return png, i, len(sheets), tickers.index(ticker)
@@ -83,7 +83,7 @@ def sheet_for(hunt_path: Path, state: HuntState,
 
 
 def sheet_panel(png: Path, j: Optional[int]) -> Optional[bytes]:
-    """The quarter of a 2×2 review sheet that holds panel ``j``, as PNG bytes. None when
+    """The quarter of a 2×2 chart sheet that holds panel ``j``, as PNG bytes. None when
     the panel is unknown or the image cannot be read; the caller shows the whole sheet."""
     if j is None or not 0 <= j < SHEET_PANELS:
         return None

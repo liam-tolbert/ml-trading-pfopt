@@ -97,7 +97,7 @@ $trigger = if ($isTest) {
     New-ScheduledTaskTrigger -Weekly -DaysOfWeek $Day -At $At
 }
 # Interactive: the run needs the user's ssh key, claude login and env vars, and no password
-# is stored. IgnoreNew: a second start while one runs would review the same hunt twice.
+# is stored. IgnoreNew: a second start while one runs would run the same hunt twice.
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

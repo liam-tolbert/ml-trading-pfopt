@@ -352,5 +352,88 @@ def test_zigzag_fast_parity():
 
 
 
+# ---- the detector's descriptive reads (swings.py, vcp._reads) ----------------------- #
+def test_tight_area_states():
+    """The final area is read from the last bars alone: tight from 5 bars inside the
+    range, loose under that, not formed until 3 bars (the trough's included) follow the
+    last trough."""
+    import numpy as np
+    from src.stock_screener.cockpit.swings import tight_area
+
+    kw = dict(max_range=0.08, min_bars=3, tight_bars=5, max_bars=10)
+    close = np.full(20, 100.0)
+    high, low = close + 2.0, close - 2.0                 # every bar spans 4%
+    ok = tight_area(high, low, close, 20, 5, **kw)
+    assert ok == ("tight", 10, 102.0), ok
+    for t in (19, 18):
+        assert tight_area(high, low, close, 20, t, **kw)[0] == "not_formed", t
+    assert tight_area(high, low, close, 20, 17, **kw)[0] == "tight"
+    assert tight_area(high, low, close, 20, None, **kw) == ("not_formed", 0, None)
+
+    wide_high = high.copy()
+    wide_high[15] = 110.0                                # 5 bars back the range opens to 12%
+    st, bars, top = tight_area(wide_high, low, close, 20, 5, **kw)
+    assert (st, bars, top) == ("loose", 4, 102.0), (st, bars, top)
+
+    jumpy_low = low.copy()
+    jumpy_low[18] = 90.0                                 # even the last 3 bars span 12%
+    st, bars, top = tight_area(high, jumpy_low, close, 20, 5, **kw)
+    assert st == "loose" and bars == 1 and top == 102.0, (st, bars, top)
+
+
+def test_vcp_reads_describe_the_base():
+    """detect_vcp returns the base's top, its final area and one ZigZag pass over the
+    base, without changing its tier."""
+    from src.stock_screener.cockpit.vcp import detect_vcp
+
+    df = _lin_series([(100, 150), (10, 126), (8, 148), (10, 131.7), (8, 146),
+                      (10, 135.8), (8, 144), (10, 136.8), (8, 143)])
+    v = detect_vcp(df, float(df["Close"].iloc[-1]), {}, thr=0.04)
+    assert v["tier"] == "A" and v["pivot_price"] == 150.0, (v["tier"], v["pivot_price"])
+    assert v["final_area"] == "tight" and v["area_high"] == 143.0, (v["final_area"], v["area_high"])
+    assert v["breakout_bar_date"] is None
+    assert [round(g["drawdown_pct"]) for g in v["zz_legs"]] == [16, 11, 7, 5], v["zz_legs"]
+    assert v["swings_disagree"] is False
+    assert v["first_leg_pct"] == v["contractions"][0]["drawdown_pct"]
+    assert v["final_leg_pct"] == v["contractions"][-1]["drawdown_pct"]
+    assert len(v["recoveries"]) == 4 and all(f > 0 and r > 0 for f, r in v["recoveries"])
+    assert v["v_shape"]["flag"] is False
+
+    ext = _ohlc_series([(60, 150), (10, 138), (8, 149), (8, 141.8), (8, 150),
+                        (8, 145.5), (15, 175)])
+    e = detect_vcp(ext, float(ext["Close"].iloc[-1]), {})
+    assert e["tier"] == "B" and e["breakout_bar_date"] is not None, e["pattern_details"]
+    assert e["breakout_bar_date"] < ext.index[-1]
+    assert e["area_high"] is not None and e["area_high"] < e["pivot_price"] * 1.02
+
+
+def test_vcp_reads_flag_an_earlier_wider_swing():
+    """A swing deeper than the one before it, earlier than the newest two, is what the
+    selected legs can leave out: the read flags it for the user. A wider newest swing is
+    the form's own answer, not this flag."""
+    from src.stock_screener.cockpit.vcp import _reads
+
+    def reads(df, legs):
+        h, lo, c = (df[k].to_numpy(dtype=float) for k in ("High", "Low", "Close"))
+        return _reads(h, lo, c, df.index, [(p, t, d, 100.0) for p, t, d in legs], 100.0, 0.035)
+
+    df = _lin_series([(40, 100), (6, 90), (6, 100), (6, 95), (6, 100), (6, 88),
+                      (6, 100), (6, 96), (6, 99)], start=80.0)
+    r = reads(df, [(40, 46, 10.0), (76, 82, 4.0)])
+    assert [round(g["drawdown_pct"]) for g in r["zz_legs"]] == [10, 5, 12, 4], r["zz_legs"]
+    assert r["swings_disagree"] is True
+    calm = _lin_series([(40, 100), (6, 90), (6, 100), (6, 95), (6, 100), (6, 96),
+                        (6, 99)], start=80.0)
+    assert reads(calm, [(40, 46, 10.0), (64, 70, 4.0)])["swings_disagree"] is False
+    assert reads(calm, [])["zz_legs"] == []
+
+
+def test_typical_day_window_matches_dead_tape():
+    """advisories' typical day and the detector's dead-tape check read the same window,
+    so the stop room and the barely-moving rule describe the same days."""
+    from src.stock_screener.cockpit import advisories, vcp
+    assert advisories.TYPICAL_DAY_BARS == vcp.DEAD_TAPE_BARS
+
+
 if __name__ == "__main__":
     raise SystemExit(run_suite(globals(), "vcp"))

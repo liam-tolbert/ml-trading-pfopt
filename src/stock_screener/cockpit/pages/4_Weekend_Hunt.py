@@ -55,7 +55,7 @@ st.markdown(
 # Shorter than the scan page's 720 px chart, so the boxes under it start on the same
 # laptop screen.
 CHART_HEIGHT = 500
-SHEET_WIDTH = 560          # the ticker's panel of the hunt's review sheet
+SHEET_WIDTH = 560          # the ticker's panel of the hunt's chart sheet
 REPORT_HEIGHT = 820        # the iframe scrolls itself; the page does not
 
 
@@ -333,7 +333,7 @@ with tab_narr:
         st.info("This hunt left no narrative.")
     summary = hunt_view.read_text(hunt_path / "summary.md")
     if summary:
-        with st.expander("The reviewer's closing summary"):
+        with st.expander("The run's closing summary"):
             st.markdown(summary)
 
 # ---- Report ------------------------------------------------------------------------- #
@@ -342,7 +342,7 @@ with tab_report:
     if not html:
         st.info("This hunt left no report.html.")
     else:
-        embed = st.checkbox("Show the review sheet images (slow on a Pi)", key="hunt_embed_sheets",
+        embed = st.checkbox("Show the chart sheet images (slow on a Pi)", key="hunt_embed_sheets",
                             value=False)
         components.html(hunt_view.inline_report_images(html, hunt_path, embed),
                         height=REPORT_HEIGHT, scrolling=True)

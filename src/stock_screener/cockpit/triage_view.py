@@ -6,8 +6,7 @@ name with a reason when it is hidden, and a rank when it is shown. The tab steps
 the shown names one chart at a time, and the user answers each with Yes, Watch or No.
 Answers go to ``decisions.csv`` beside the dated folders, which the next week's
 ``hunt shortlist`` reads: a No hides the name while its base is unchanged, a Watch or Yes
-hides nothing. The tab never shows the rules review's verdict, so the answers stay the
-user's own.
+hides nothing.
 """
 from __future__ import annotations
 
@@ -24,9 +23,6 @@ from src.stock_screener.hunt import shortlist as sh
 
 SHORTLIST_CSV = "shortlist.csv"
 DECISION_LABEL = {"yes": "Yes", "watch": "Watch", "no": "No"}
-REASON_LABEL = {"measured": "below the 200-day in the base", "past": "past the buy zone",
-                "below": "far below the pivot", "earnings": "earnings soon",
-                "seen": "your No", "cap": "over the limit"}
 
 
 def decisions_path() -> Path:
@@ -60,9 +56,9 @@ def queue(sl: pd.DataFrame) -> List[dict]:
 
 
 def hidden_counts(sl: pd.DataFrame) -> Dict[str, int]:
-    """How many names each reason hid, keyed by ``REASON_LABEL``, for reasons that hid
-    any."""
-    out = {REASON_LABEL[k]: int((sl["reason"] == k).sum()) for k in sh.REASONS}
+    """How many names each reason hid, keyed by ``shortlist.REASON_LABEL``, for reasons
+    that hid any."""
+    out = {sh.REASON_LABEL[k]: int((sl["reason"] == k).sum()) for k in sh.REASONS}
     return {k: n for k, n in out.items() if n}
 
 

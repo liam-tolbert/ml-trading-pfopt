@@ -4,7 +4,7 @@
 # data/cockpit/hunt/<date>/ lands as the same path under the Pi's data/cockpit/ (gitignored
 # there, so the deploy's dirty-checkout halt never sees it). The folder arrives whole: it is
 # copied to <date>.incoming and renamed, so the app never reads a half-pushed hunt. The
-# reviewer's working files (review_*.txt, verdicts_batch_*.csv, review/*.png) stay here.
+# skill's output files (skill_*.txt, review_*.txt) stay here.
 # HUNT_PI, HUNT_PI_KEY and HUNT_PI_DIR override the host, the key and the Pi's data/cockpit.
 set -euo pipefail
 
@@ -16,8 +16,8 @@ SSH_OPTS=(-i "$KEY" -o BatchMode=yes -o ConnectTimeout=8)
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 SRC="data/cockpit/hunt/$DATE"
-if [ ! -f "$SRC/report.html" ] || [ ! -f "$SRC/verdicts.csv" ]; then
-    echo "push_result.sh: $SRC has no finished hunt (report.html + verdicts.csv)" >&2
+if [ ! -f "$SRC/report.html" ] || [ ! -f "$SRC/shortlist.csv" ]; then
+    echo "push_result.sh: $SRC has no finished hunt (report.html + shortlist.csv)" >&2
     exit 1
 fi
 
@@ -25,7 +25,7 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$DATE"
 cp -r "$SRC"/. "$STAGE/$DATE/"
-rm -f "$STAGE/$DATE"/review_*.txt "$STAGE/$DATE"/verdicts_batch_*.csv "$STAGE/$DATE"/review/*.png
+rm -f "$STAGE/$DATE"/skill_*.txt "$STAGE/$DATE"/review_*.txt
 
 ssh "${SSH_OPTS[@]}" "$PI" "mkdir -p '$REMOTE/hunt' && rm -rf '$REMOTE/hunt/$DATE.incoming'"
 scp -q -r "${SSH_OPTS[@]}" "$STAGE/$DATE" "$PI:$REMOTE/hunt/$DATE.incoming"

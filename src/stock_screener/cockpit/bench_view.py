@@ -23,7 +23,7 @@ from src.stock_screener.cockpit import cache
 from src.stock_screener.hunt import bench as bn
 from src.stock_screener.hunt import pipeline as pl
 
-CHART_BARS = 185          # the daily bars the hunt's review sheets show; used when no base is read
+CHART_BARS = 185          # the daily bars the hunt's chart sheets show; used when no base is read
 LEAD_IN_WEEKS = 8         # enough of the run before the base to see it formed after an advance
 MIN_WINDOW_WEEKS = 16     # a three-week base still shows its advance and the 50-day around it
 QUESTIONS = list(bn.FORM)
@@ -150,9 +150,8 @@ VERDICT_NOTE = (
     "the price is today, how far it sits from the buy point, and when earnings are due. "
     "Every call is a judgement; judge each chart the way you judged the last one.")
 
-# What each verdict means, shown under its button. The FAIL and PASS- examples follow
-# the verdict table in hunt/reviewer.py. PASS asks for the overall shrink the books
-# describe, which the table does not check.
+# What each verdict means, shown under its button. The FAIL examples are the books'
+# disqualifiers (SEPA_METHODOLOGY §4); PASS asks for the overall shrink the books describe.
 VERDICT_NOTES: Dict[str, str] = {
     "PASS": ("A sound base you would buy when the price breaks above it. The pullbacks get "
              "clearly smaller overall: the last is about a third of the deepest or less, "

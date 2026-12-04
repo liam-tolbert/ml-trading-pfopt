@@ -34,6 +34,9 @@ NO_EXPIRY_WEEKS = 8       # a No never hides a name for good
 # None: no limit. The user wants every eligible name, as long as fewer than Tier A (§6.130).
 WEEKLY_CAP: Optional[int] = None
 REASONS = ("measured", "past", "below", "earnings", "seen", "cap")
+REASON_LABEL = {"measured": "below the 200-day in the base", "past": "past the buy zone",
+                "below": "far below the pivot", "earnings": "earnings soon",
+                "seen": "your No", "cap": "over the limit"}
 REAL_MISS = ("cap",)      # the others come back later, cannot be bought, or are wanted out
 COME_BACK = ("below", "earnings")   # reasons a hidden name is expected to return from
 LOST_MAX_SHARE = 0.25     # Claude's pre-registered choice; the user can overrule it (§6.130)

@@ -95,7 +95,7 @@ def test_hunt_dirs_skips_logs_and_incomplete():
 
 
 def test_sheet_and_entry_numbers():
-    """A name's review sheet, its quarter of the sheet, and its Step-4 numbers. These were
+    """A name's chart sheet, its quarter of the sheet, and its Step-4 numbers. These were
     asserted with the order of the PASS names until the rules review was removed (§6.134)."""
     with _HuntDir() as h:
         state, why = hunt_view.load_state_safe(h.path)
