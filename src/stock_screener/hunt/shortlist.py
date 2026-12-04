@@ -2,7 +2,8 @@
 timing, never by the code's read of the base (docs/plans/2026-11-30-weekly-shortlist.md).
 
 Every Tier A name with RS at least ``pipeline.MIN_RS`` gets one row. A name is left out,
-in this order, for a measured fail (a close below the 200-day during the base), being past
+in this order, for a measured fail (a close below the 200-day during the base,
+``below_200_from``), being past
 the buy zone, being too far below the pivot, earnings, or an earlier No on an unchanged
 base. The rest are shown, ranked by distance to the pivot, then RS; with ``WEEKLY_CAP``
 set, only that many. ``area_drift`` describes the final tight area and never changes what
@@ -32,8 +33,6 @@ LOOK_BELOW_PCT = -5.0     # further below, a name could not trigger within about
 NO_EXPIRY_WEEKS = 8       # a No never hides a name for good
 # None: no limit. The user wants every eligible name, as long as fewer than Tier A (§6.130).
 WEEKLY_CAP: Optional[int] = None
-# Minervini's disqualifier; base tightness, bronco included, is the user's to judge (§6.130)
-MEASURED_CODES = ("DQ:below-200",)
 REASONS = ("measured", "past", "below", "earnings", "seen", "cap")
 REAL_MISS = ("cap",)      # the others come back later, cannot be bought, or are wanted out
 COME_BACK = ("below", "earnings")   # reasons a hidden name is expected to return from
@@ -45,22 +44,6 @@ DECISIONS_CSV = "decisions.csv"
 DECISIONS_PI_CSV = "decisions.pi.csv"     # the Pi's decisions.csv, as pull_scan.sh copies it
 SHORTLIST_COLUMNS = ["ticker", "shown", "reason", "rank", "vs_pivot_pct", "rs", "pivot",
                      "n_legs", "final_area", "area_drift"]
-
-
-def note_codes(notes: str) -> List[str]:
-    """The codes that open a verdict note, before its first semicolon, each with its
-    prefix: ``"DQ:bronco; text"`` gives ``["DQ:bronco"]``."""
-    head = str(notes or "").split(";", 1)[0]
-    out, prefix = [], ""
-    for part in (x.strip() for x in head.split(",")):
-        if not part:
-            continue
-        if ":" in part:
-            prefix = part.split(":", 1)[0] + ":"
-            out.append(part)
-        else:
-            out.append(part if part == "OK" else prefix + part)
-    return out
 
 
 def read_decisions(paths: Iterable[Path]) -> pd.DataFrame:
@@ -93,6 +76,31 @@ def areas_from(payloads: Dict[str, dict], tickers: Iterable[str]) -> Dict[str, t
             continue
         vcp = p.get("vcp") or {}
         out[t] = (vcp.get("final_area") or "not_formed", area_drift(p.get("df"), vcp))
+    return out
+
+
+def below_200_from(payloads: Dict[str, dict], tickers: Iterable[str]) -> Dict[str, bool]:
+    """``ticker -> True`` for ``shortlist``'s ``below_200``: each of ``tickers`` that
+    closed under its 200-day average on any day of its base. This is Minervini's
+    disqualifier; base tightness is the user's to judge (§6.130).
+
+    The base starts at the peak of its earliest pullback (the payload's ``vcp``
+    ``contractions``). A ticker with no payload, no pullbacks, or no 200-day average
+    inside the base is left out and reads as not below."""
+    out = {}
+    for t in tickers:
+        p = payloads.get(t)
+        if p is None or p.get("df") is None:
+            continue
+        peaks = [pd.Timestamp(c["peak_date"])
+                 for c in ((p.get("vcp") or {}).get("contractions") or [])]
+        if not peaks:
+            continue
+        df = p["df"]
+        sma = df["Close"].rolling(200).mean()
+        in_base = (df.index >= min(peaks)) & sma.notna()
+        if in_base.any() and bool((df["Close"][in_base] < sma[in_base]).any()):
+            out[t] = True
     return out
 
 
@@ -141,7 +149,7 @@ def _seen(row: dict, decisions: Optional[pd.DataFrame], today: _dt.date) -> bool
     return False
 
 
-def shortlist(diag: pd.DataFrame, verdicts: Dict[str, dict],
+def shortlist(diag: pd.DataFrame, below_200: Optional[Dict[str, bool]] = None,
               decisions: Optional[pd.DataFrame] = None, today: Optional[_dt.date] = None,
               areas: Optional[Dict[str, tuple]] = None) -> pd.DataFrame:
     """One row per name in ``diag`` (the Tier A, RS-floor names), ``SHORTLIST_COLUMNS``,
@@ -149,18 +157,18 @@ def shortlist(diag: pd.DataFrame, verdicts: Dict[str, dict],
 
     ``diag`` needs ``ticker``, ``vs_pivot_pct``, ``rs``, ``pivot``, ``n_legs`` and
     ``earnings_in``; a name with no distance to its pivot counts as ``below``.
-    ``verdicts`` is ``ticker -> {verdict, notes}``; only
-    ``MEASURED_CODES`` are read from it. ``decisions`` has ``DECISION_COLUMNS``;
+    ``below_200`` is ``below_200_from``'s result: a ticker that is True there is
+    ``measured``. ``decisions`` has ``DECISION_COLUMNS``;
     ``today`` dates it (default: today). ``areas`` is ``ticker -> (final_area,
     area_drift)``; a missing ticker reads as not formed."""
     today = today or _dt.date.today()
     areas = areas or {}
+    below_200 = below_200 or {}
     rows, eligible = [], []
     for r in diag.to_dict("records"):
         t = r["ticker"]
-        codes = note_codes((verdicts.get(t) or {}).get("notes", ""))
         vs = _num(r.get("vs_pivot_pct"))
-        if any(c in MEASURED_CODES for c in codes):
+        if below_200.get(t):
             reason = "measured"
         elif vs is not None and vs > pl.BUY_ZONE_MAX_PCT:
             reason = "past"

@@ -231,10 +231,9 @@ def cmd_bench_score(args) -> int:
 
 def _replay_week(bundle, bench: Path, folder: str, decisions: pd.DataFrame) -> tuple:
     """One saved scan replayed into ``folder``: its Tier A names as today's detector
-    reads them, the rules review for the measured fails, the shortlist with ``decisions``
-    applied, and each name's benchmark label (picks left blank). Returns ``(scan date,
-    shortlist)`` and writes diagnostics.csv, verdicts.csv, shortlist.csv and
-    decisions.csv there."""
+    reads them, the shortlist with ``decisions`` applied, and each name's benchmark label
+    (picks left blank). Returns ``(scan date, shortlist)`` and writes diagnostics.csv,
+    shortlist.csv and decisions.csv there."""
     from src.stock_screener.hunt import shortlist as sh
     date = bn.session(bundle)
     d = pl.hunt_dir(folder)
@@ -242,10 +241,10 @@ def _replay_week(bundle, bench: Path, folder: str, decisions: pd.DataFrame) -> t
     cand = pl.candidates(bn.bundle_of(pd.DataFrame(rows), payloads))
     diag = pl.diagnostics(bn.bundle_of(cand, payloads), cand)
     diag.to_csv(d / "diagnostics.csv", index=False)
-    rv.run_rules_review(d, diag, payloads, log=lambda m: print(m, file=sys.stderr))
-    areas = sh.areas_from(payloads, diag.get("ticker", []))
-    sl = sh.shortlist(diag, pl.read_verdicts(d / "verdicts.csv"), decisions,
-                      today=pd.Timestamp(date).date(), areas=areas)
+    tickers = diag.get("ticker", [])
+    sl = sh.shortlist(diag, sh.below_200_from(payloads, tickers), decisions,
+                      today=pd.Timestamp(date).date(),
+                      areas=sh.areas_from(payloads, tickers))
     sl = sh.join_labels(sl, bn.read_manifest(bench), bn.read_bench_labels(bench), date)
     sl.to_csv(d / "shortlist.csv", index=False)
     decisions.to_csv(d / "decisions.csv", index=False)
@@ -357,12 +356,10 @@ def _hunt_day(d: Path):
 def cmd_shortlist(args) -> int:
     from src.stock_screener.hunt import shortlist as sh
     d, diag = _load_state(args)
-    if not (d / "verdicts.csv").exists():
-        raise pl.HuntError(f"{d / 'verdicts.csv'} not found — run `review` first.")
     payloads = pl.load_scan().result.payloads
     decisions = sh.read_decisions([pl.HUNT_DIR / sh.DECISIONS_CSV,
                                    pl.HUNT_DIR / sh.DECISIONS_PI_CSV])
-    sl = sh.shortlist(diag, pl.read_verdicts(d / "verdicts.csv"), decisions,
+    sl = sh.shortlist(diag, sh.below_200_from(payloads, diag["ticker"]), decisions,
                       today=_hunt_day(d), areas=sh.areas_from(payloads, diag["ticker"]))
     sl.to_csv(d / "shortlist.csv", index=False)
     print(json.dumps({"shortlist": str(d / "shortlist.csv"), "names": len(sl),
@@ -450,8 +447,7 @@ def main(argv=None) -> int:
     p.add_argument("--scan", action="append", required=True,
                    help="a saved scan to replay; repeat for several weeks")
     p.add_argument("--prefix", default="replay",
-                   help="folder name before the scan date; a new one for a changed rule, since "
-                        "a folder's rules verdicts are reused")
+                   help="folder name before the scan date")
     p.add_argument("--carry", action="store_true",
                    help="replay in date order, each week's shown non-setups a No for later "
                         "weeks, into <prefix>-carry-<date>")

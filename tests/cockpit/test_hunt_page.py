@@ -364,7 +364,7 @@ def _write_shortlist(h) -> "list":
     import pandas as pd
     from src.stock_screener.hunt import shortlist as sh
     diag = pd.read_csv(h.path / "diagnostics.csv")
-    sl = sh.shortlist(diag, {})
+    sl = sh.shortlist(diag)
     sl.to_csv(h.path / "shortlist.csv", index=False)
     return list(sl.loc[sl["shown"] == 1, "ticker"])
 

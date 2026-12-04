@@ -1219,14 +1219,10 @@ def test_shortlist_reasons():
     diag = _sl_diag([
         ("AT5", 5.0, 80), ("OVER5", 5.01, 80), ("ATM5", -5.0, 80), ("UNDER5", -5.01, 80),
         ("NOPIV", None, 80), ("E21", 1.0, 80, {"earnings_in": 21}),
-        ("E22", 1.0, 80, {"earnings_in": 22}), ("BRONCO", 1.0, 80), ("EXPAND", 1.0, 80),
-        ("B200", 6.0, 80),
+        ("E22", 1.0, 80, {"earnings_in": 22}), ("B200", 6.0, 80),
         ("SEEN", 0.5, 80, {"pivot": 100.5}), ("DRIFT", 0.5, 80, {"pivot": 100.51}),
         ("LEGS", 0.5, 80, {"n_legs": 4}), ("OLDNO", 0.5, 80), ("FRESHNO", 0.5, 80),
         ("YES", 0.5, 80)])
-    verdicts = {"BRONCO": {"verdict": "FAIL", "notes": "DQ:bronco; stop inside one day"},
-                "B200": {"verdict": "FAIL", "notes": "DQ:below-200; closed below the 200-day"},
-                "EXPAND": {"verdict": "FAIL", "notes": "DQ:expanding; last leg deeper"}}
 
     def no(t, days, pivot=100.0, legs=3, decision="no"):
         when = (today - dt.timedelta(days=days)).isoformat()
@@ -1235,7 +1231,7 @@ def test_shortlist_reasons():
     decisions = pd.DataFrame([no("SEEN", 7), no("DRIFT", 7), no("LEGS", 7),
                               no("OLDNO", 7 * sh.NO_EXPIRY_WEEKS), no("FRESHNO", 55),
                               no("YES", 7, decision="yes")], columns=sh.DECISION_COLUMNS)
-    sl = sh.shortlist(diag, verdicts, decisions, today=today)
+    sl = sh.shortlist(diag, {"B200": True, "AT5": False}, decisions, today=today)
     why = dict(zip(sl["ticker"], sl["reason"]))
     ok("exactly +5% is in the buy zone, just over is past",
        why["AT5"] == "" and why["OVER5"] == "past")
@@ -1243,8 +1239,7 @@ def test_shortlist_reasons():
        why["ATM5"] == "" and why["UNDER5"] == "below" and why["NOPIV"] == "below")
     ok("earnings in 21 days is left out, in 22 days is not",
        why["E21"] == "earnings" and why["E22"] == "")
-    ok("§6.130: below-200 hides a name, before past; bronco and expanding do not",
-       why["B200"] == "measured" and why["BRONCO"] == "" and why["EXPAND"] == "")
+    ok("§6.130: below-200 hides a name, before past", why["B200"] == "measured")
     ok("a No on a pivot 0.5% away hides the name; 0.51% or a new leg count does not",
        why["SEEN"] == "seen" and why["DRIFT"] == "" and why["LEGS"] == "")
     ok("a No expires after NO_EXPIRY_WEEKS; a Yes never hides",
@@ -1262,7 +1257,7 @@ def test_shortlist_cap():
     rows = [(f"N{i:02d}", round(i * 0.1, 1), 80) for i in range(24)]
     rows += [("TLO", 2.4, 80), ("THI", -2.4, 90)]
     rows += [(f"F{i}", 3.0 + i * 0.1, 99) for i in range(4)]
-    sl = sh.shortlist(_sl_diag(rows), {})
+    sl = sh.shortlist(_sl_diag(rows))
     rank = dict(zip(sl["ticker"], sl["rank"]))
     ok("no limit: all 30 eligible names are shown",
        sh.WEEKLY_CAP is None and int(sl["shown"].sum()) == 30)
@@ -1270,7 +1265,7 @@ def test_shortlist_cap():
     saved = sh.WEEKLY_CAP
     sh.WEEKLY_CAP = 25
     try:
-        why = dict(zip(*[sh.shortlist(_sl_diag(rows), {})[c] for c in ("ticker", "reason")]))
+        why = dict(zip(*[sh.shortlist(_sl_diag(rows))[c] for c in ("ticker", "reason")]))
     finally:
         sh.WEEKLY_CAP = saved
     ok("with a limit of 25, 30 eligible names give 5 cap and the tie stays with RS",
@@ -1408,6 +1403,29 @@ def test_read_decisions_and_areas():
        and areas["AAA"][1] in ("pausing", "drifting", "not_formed"))
 
 
+def test_below_200_from():
+    """§6.130: a close under the 200-day average inside the base is the shortlist's one
+    measured cut. Until 2026-12-04 the rules review computed it and the shortlist read it
+    from the verdict notes; the rule is the same: the base starts at its earliest
+    pullback's peak, and a base with no 200-day average yet is not below."""
+    from src.stock_screener.hunt import shortlist as sh
+    idx = pd.bdate_range("2025-01-01", periods=300)
+
+    def pay(closes, peak_at):
+        df = pd.DataFrame({"Close": closes}, index=idx[:len(closes)])
+        later = min(peak_at + 10, len(df) - 1)
+        return {"df": df, "vcp": {"contractions": [{"peak_date": df.index[later]},
+                                                   {"peak_date": df.index[peak_at]}]}}
+    up = [100 + 0.2 * i for i in range(300)]
+    dip = up[:270] + [100.0] * 5 + up[275:]           # five closes far under the average
+    pays = {"UP": pay(up, 250), "DIP": pay(dip, 250), "OLDDIP": pay(dip, 280),
+            "YOUNG": pay(up[:150], 100),
+            "NOLEGS": {"df": pay(dip, 250)["df"], "vcp": {"contractions": []}}}
+    got = sh.below_200_from(pays, [*pays, "MISSING"])
+    ok("only a close under the 200-day on or after the base's first peak counts",
+       got == {"DIP": True})
+
+
 def test_shortlist_command():
     """Plan 2026-11-30 §4: `hunt shortlist` writes the week's shortlist.csv, a No on an
     unchanged base hides that name next week, and `news` reads the shown names."""
@@ -1429,14 +1447,11 @@ def test_shortlist_command():
         try:
             d = pl.hunt_dir("2026-08-23")
             pl.diagnostics(b, pl.candidates(b)).to_csv(d / "diagnostics.csv", index=False)
-            pl.append_verdicts(d / "verdicts.csv", [{"ticker": t, "verdict": "FAIL",
-                                                     "notes": "DQ:expanding; deeper"}
-                                                    for t in ("AAA", "BBB", "DDD", "EEE")])
-            ok("shortlist runs", cli.main(["shortlist", "--date", "2026-08-23"]) == 0)
+            ok("shortlist runs with no verdicts.csv",
+               cli.main(["shortlist", "--date", "2026-08-23"]) == 0)
             sl = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
             first = sl[sl["shown"] == 1].iloc[0]
-            ok("every name has a row; a rules FAIL that is not below-200 still shows",
-               len(sl) == 4 and int(sl["shown"].sum()) >= 1)
+            ok("every name has a row", len(sl) == 4 and int(sl["shown"].sum()) >= 1)
             (pl.HUNT_DIR / sh.DECISIONS_CSV).write_text(
                 ",".join(sh.DECISION_COLUMNS) + "\n"
                 f"{first['ticker']},2026-08-16,no,{first['pivot']},{first['n_legs']},"
@@ -1469,7 +1484,7 @@ def test_report_shortlist():
         (d / "meta.json").write_text(json.dumps({"scan_time": "2026-08-23 15:50"}))
         ok("no shortlist.csv, no Shortlist section",
            "Shortlist <span" not in build_report(d).read_text(encoding="utf-8"))
-        sl = sh.shortlist(diag, {})
+        sl = sh.shortlist(diag)
         sl.to_csv(d / "shortlist.csv", index=False)
         t = sl.loc[sl["shown"] == 1, "ticker"].iloc[0]
         (Path(td) / sh.DECISIONS_CSV).write_text(
@@ -1532,6 +1547,7 @@ if __name__ == "__main__":
     test_shortlist_labels_and_score()
     test_shortlist_score_command()
     test_read_decisions_and_areas()
+    test_below_200_from()
     test_shortlist_command()
     test_report_shortlist()
     test_review_images()
