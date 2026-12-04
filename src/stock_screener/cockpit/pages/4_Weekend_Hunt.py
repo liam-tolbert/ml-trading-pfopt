@@ -1,13 +1,12 @@
-"""Weekend Hunt page: start a hunt (the weekend review of the scan's candidate charts) on
-the hunt PC and review its picks one at a time.
+"""Weekend Hunt page: start a hunt (the weekend cut of the scan's Tier A names to a
+shortlist) on the hunt PC and judge its charts one at a time.
 
 The hunt itself runs on the Windows PC (scripts/hunt/), which copies each result folder
 to ``data/cockpit/hunt/<date>/`` on the Raspberry Pi. Start writes a request file
 (``hunt_request``) that a script on the PC checks for over ssh. This page reads those
 folders. The Triage tab steps through the hunt's shortlist one chart at a time for the
-user's Yes, Watch or No (``triage_view``), with no rules verdict in sight. The Review tab
-shows every PASS ticker, group by group, with the chart, the verdict, the Step-2
-fundamentals, the entry numbers and the catalyst summary, and an Add-to-watchlist button.
+user's Yes, Watch or No (``triage_view``). Under the chart it shows the entry numbers, the
+Step-2 fundamentals and the catalyst summary, and it has an Add-to-watchlist button.
 Step 4 stays with the user: nothing here places or submits an order.
 
 Run the app from the project root: ``streamlit run src/stock_screener/cockpit/app.py`` and
@@ -28,7 +27,6 @@ import streamlit as st  # noqa: E402
 import streamlit.components.v1 as components  # noqa: E402
 from streamlit.errors import StreamlitAPIException  # noqa: E402
 
-from src.stock_screener.cockpit import advisories  # noqa: E402 (chart marks)
 from src.stock_screener.cockpit import bench_view  # noqa: E402 (the chart window)
 from src.stock_screener.cockpit import hunt_view  # noqa: E402 (module import: tests can replace it)
 from src.stock_screener.cockpit import scan_worker  # noqa: E402
@@ -54,9 +52,8 @@ st.markdown(
     "{font-size:0.9rem;line-height:1.4;}</style>",
     unsafe_allow_html=True)
 
-_VERDICT_COLOR = {"PASS": "green", "PASS-": "orange", "FAIL": "red"}
-# The page MUST fit a ticker's chart, verdict and entry numbers on one laptop screen
-# without scrolling; the scan page keeps the full 720 px chart.
+# Shorter than the scan page's 720 px chart, so the boxes under it start on the same
+# laptop screen.
 CHART_HEIGHT = 500
 SHEET_WIDTH = 560          # the ticker's panel of the hunt's review sheet
 REPORT_HEIGHT = 820        # the iframe scrolls itself; the page does not
@@ -72,10 +69,6 @@ def _rerun_app() -> None:
 
 
 # ---- callbacks: a click MUST change state before the header renders ------------------ #
-def _go(delta: int, n: int) -> None:
-    st.session_state["hunt_idx"] = (int(st.session_state.get("hunt_idx", 0)) + delta) % n
-
-
 def _tri_go(delta: int, n: int) -> None:
     st.session_state["tri_idx"] = (int(st.session_state.get("tri_idx", 0)) + delta) % n
 
@@ -101,19 +94,18 @@ def _start_cb() -> None:
                                     if created else "A request is already waiting for the PC.")
 
 
-def _wl_add_cb(pick: hunt_view.Pick, hunt_date: str) -> None:
+def _wl_add_cb(ticker: str, pivot, hunt_date: str, call: str) -> None:
     merged, added = hunt_view.add_to_watchlist(
-        st.session_state.get("watchlist"), pick.ticker, pick.row.get("pivot"),
-        hunt_date, pick.verdict, pick.notes)
+        st.session_state.get("watchlist"), ticker, pivot, hunt_date, call)
     if "watchlist" in st.session_state:
         st.session_state["watchlist"] = merged
     # A trade plan built for the old list is out of date once the list changes (app.py
     # does the same).
     st.session_state.pop("trade_plan", None)
     st.session_state.pop("trade_result", None)
-    st.session_state["hunt_wl_msg"] = (f"{pick.ticker} added with the pivot frozen at "
-                                       f"{float(pick.row.get('pivot') or 0):.2f}."
-                                       if added else f"{pick.ticker} is already on the watchlist.")
+    st.session_state["hunt_wl_msg"] = (f"{ticker} added with the pivot frozen at "
+                                       f"{float(pivot or 0):.2f}."
+                                       if added else f"{ticker} is already on the watchlist.")
 
 
 # ---- header: one row — title, which hunt, Start ---------------------------------------- #
@@ -123,8 +115,9 @@ progress = hunt_view.hunt_progress()
 _active = progress["state"] in ("requested", "claimed", "running")
 tcol, dcol, scol = st.columns([2, 2, 1.3], vertical_alignment="center")
 tcol.markdown("### 🔭 Weekend Hunt",
-              help="Every Tier-A (top-grade) base from the scan, reviewed on the hunt PC; the "
-                   "stocks that PASS show here, one at a time. Step 4 — the buy — is yours.")
+              help="The hunt PC cuts the scan's Tier-A (top-grade) bases to this week's "
+                   "shortlist; you judge each chart here, one at a time. Step 4 — the buy — "
+                   "is yours.")
 if date_names:
     if st.session_state.get("hunt_date") not in date_names:
         st.session_state["hunt_date"] = date_names[0]
@@ -176,18 +169,16 @@ if state is None:
 
 meta = state.meta
 regime = (meta.get("regime") or {}).get("regime", "?")
-# The verdict counts stay on the Review tab: the Triage tab MUST NOT show the rules' view.
 st.caption(f"Scan of **{str(meta.get('scan_time', ''))[:10]}** · market **{regime}** · "
            f"{meta.get('n_eligible', len(state.diag_rows))} Tier A names")
 
-tab_triage, tab_review, tab_narr, tab_report = st.tabs(
-    ["Triage", "Review", "Narrative", "Report"])
+tab_triage, tab_narr, tab_report = st.tabs(["Triage", "Narrative", "Report"])
 
 # ---- Triage: the shortlist, one chart at a time, for Yes / Watch / No ------------------ #
 with tab_triage:
     sl = triage_view.load_shortlist(hunt_path)
     if sl is None:
-        st.info("This hunt has no shortlist. Its PASS names are under Review.")
+        st.info("This hunt has no shortlist. Its stored report is on the Report tab.")
     else:
         tq = triage_view.queue(sl)
         made = triage_view.decided(triage_view.load_decisions(), hunt_date)
@@ -217,8 +208,14 @@ with tab_triage:
             tnums = hunt_view.entry_numbers(drow)
             tvs = tnums["vs_pivot_pct"]
             call = triage_view.DECISION_LABEL.get(made.get(tt, ""), "")
-            c_prev, c_head, c_yes, c_watch, c_no, c_next = st.columns(
-                [1, 5, 1, 1, 1, 1], vertical_alignment="center")
+            _fmt = lambda v, f="{:.2f}": "n/a" if v is None else f.format(v)  # noqa: E731
+            wl_now = st.session_state.get("watchlist")
+            on_list = tt in watchlist_tickers(
+                wl_now if wl_now is not None else load_watchlist(cache.WATCHLIST_JSON))
+
+            # One row holds every control, so none sits below the chart.
+            c_prev, c_head, c_yes, c_watch, c_no, c_add, c_next = st.columns(
+                [1, 3.4, 1, 1.2, 1, 2.2, 1], vertical_alignment="center")
             c_prev.button("◀ Prev", key="tri_prev", on_click=_tri_go, args=(-1, tn),
                           width="stretch")
             c_head.markdown(f"#### {ti + 1} of {tn} · **{tt}**"
@@ -229,8 +226,20 @@ with tab_triage:
                 col.button(label, key=f"tri_{dec}", on_click=_tri_cb,
                            args=(dec, trow, hunt_date, tn), width="stretch",
                            type="primary" if made.get(tt) == dec else "secondary")
+            # Add and the three answers are separate: neither does the other's job.
+            if on_list:
+                c_add.markdown("✓ on the watchlist")
+            else:
+                c_add.button(f"⭐ Add · pivot {_fmt(tnums['pivot'])}", key="tri_add",
+                             on_click=_wl_add_cb,
+                             args=(tt, tnums["pivot"], hunt_date, call), width="stretch",
+                             disabled=tnums["pivot"] is None,
+                             help="Adds the stock to the watchlist with the hunt's pivot. "
+                                  "It does not answer Yes, Watch or No.")
             c_next.button("Next ▶", key="tri_next", on_click=_tri_go, args=(1, tn),
                           width="stretch")
+            if st.session_state.get("hunt_wl_msg"):
+                st.toast(st.session_state.pop("hunt_wl_msg"), icon="⭐")
             area = triage_view.area_text(str(trow.get("final_area") or ""),
                                          str(trow.get("area_drift") or ""))
             ern, trs, tpiv = tnums["earnings_in"], tnums["rs"], tnums["pivot"]
@@ -240,12 +249,19 @@ with tab_triage:
                 "RS n/a" if trs is None else f"RS {trs:.0f}",
                 "pivot n/a" if tpiv is None else f"pivot {tpiv:.2f}"]))
             tpay = hunt_view.latest_payloads().get(tt)
+            scan_lv = tpay.get("levels") if tpay is not None else None
+            drift = hunt_view.pivot_drift(drow, scan_lv)
             if tpay is not None and tpay.get("df") is not None:
                 tfig = build_chart(tt, tpay["df"], vcp=tpay.get("vcp"),
-                                   levels=hunt_view.hunt_levels(drow, tpay.get("levels")),
+                                   levels=hunt_view.hunt_levels(drow, scan_lv),
                                    leg_lines=True,
                                    lookback_days=bench_view.lookback_days(tpay["df"], tpay))
                 tfig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=24, t=30, b=6))
+                if drift:
+                    tfig.add_hline(y=drift[0], row=1, col=1, line_dash="dot", line_width=1,
+                                   line_color="#9e9e9e", annotation_text="today's pivot",
+                                   annotation_position="top left",
+                                   annotation_font_color="#9e9e9e")
                 st.plotly_chart(tfig, width="stretch", key="tri_chart")
             else:
                 tsheet = hunt_view.sheet_for(hunt_path, state, tt)
@@ -257,141 +273,56 @@ with tab_triage:
                 else:
                     st.info("No chart: this stock is not in the latest scan and the hunt "
                             "left no sheet for it.")
+            if drift:
+                st.caption(f":orange[Since the hunt the scan finds the pivot at {drift[0]:.2f} "
+                           f"({drift[1]:+.1f}% vs the hunt's {_fmt(tnums['pivot'])}).] The "
+                           "levels drawn, the numbers and ⭐ Add use the hunt's pivot; save "
+                           "the new one with 📌 on the scan page if you think it is right.")
 
-# ---- Review: one PASS ticker at a time ----------------------------------------------- #
-with tab_review:
-    st.caption(f":green[PASS {state.n['PASS']}] · :orange[PASS- {state.n['PASS-']}] · "
-               f":red[FAIL {state.n['FAIL']}] · the rules review's verdicts")
-    picks = hunt_view.ordered_picks(state)
-    if not picks:
-        st.info("No PASS stocks in this hunt.")
-    else:
-        if st.session_state.get("hunt_idx_date") != hunt_date:
-            st.session_state["hunt_idx"] = 0
-            st.session_state["hunt_idx_date"] = hunt_date
-        n = len(picks)
-        idx = int(st.session_state.get("hunt_idx", 0)) % n
-        pick = picks[idx]
-        catalysts = hunt_view.load_catalysts(hunt_path)
-        payloads = hunt_view.latest_payloads()
-        payload = payloads.get(pick.ticker)
-        nums = hunt_view.entry_numbers(pick.row)
-
-        _fmt = lambda v, f="{:.2f}": "n/a" if v is None else f.format(v)  # noqa: E731
-        wl_now = st.session_state.get("watchlist")
-        on_list = pick.ticker in watchlist_tickers(
-            wl_now if wl_now is not None else load_watchlist(cache.WATCHLIST_JSON))
-
-        # One row: where you are, the verdict, and every control, so no control sits below
-        # the chart.
-        pcol, hcol2, wcol, ncol = st.columns([1, 6, 2.6, 1], vertical_alignment="center")
-        pcol.button("◀ Prev", key="hunt_prev", on_click=_go, args=(-1, n), width="stretch")
-        ncol.button("Next ▶", key="hunt_next", on_click=_go, args=(1, n), width="stretch")
-        color = _VERDICT_COLOR.get(pick.verdict, "blue")
-        vs = nums["vs_pivot_pct"]
-        head = (f"#### {idx + 1} of {n} · {hunt_view.BUCKET_LABEL[pick.bucket]} · "
-                f"**{pick.ticker}** :{color}-background[{pick.verdict}]"
-                + (f" {vs:+.1f}% vs pivot" if vs is not None else ""))
-        hcol2.markdown(head)
-        if on_list:
-            wcol.markdown(f"✓ {pick.ticker} is on the watchlist.")
-        else:
-            wcol.button(f"⭐ Add {pick.ticker} · pivot {_fmt(nums['pivot'])}",
-                        key="hunt_wl_add", on_click=_wl_add_cb, args=(pick, hunt_date),
-                        width="stretch")
-        if pick.blocked:
-            st.caption(f":orange[⚠︎ Earnings in {pick.earnings_in}d — the hunt allows no buy "
-                       f"this close to a report.]")
-        if st.session_state.get("hunt_wl_msg"):
-            st.toast(st.session_state.pop("hunt_wl_msg"), icon="⭐")
-
-        # Row 1: the chart and the verdict with its entry numbers, side by side.
-        colChart, colSide = st.columns([2.4, 1])
-        with colChart:
-            scan_lv = payload.get("levels") if payload is not None else None
-            drift = hunt_view.pivot_drift(pick.row, scan_lv)
-            drift_note = ("" if not drift else
-                          f":orange[Since the hunt the scan finds the pivot at {drift[0]:.2f} "
-                          f"({drift[1]:+.1f}% vs the hunt's {_fmt(nums['pivot'])}).] The "
-                          "levels drawn, the numbers and ⭐ Add use the hunt's pivot; save the "
-                          "new one with 📌 on the scan page if you think it is right.")
-            # The hunt's own chart is the one the verdict was made on, so it comes first.
-            sheet = hunt_view.sheet_for(hunt_path, state, pick.ticker)
-            if sheet:
-                png, k, total, j = sheet
-                panel = hunt_view.sheet_panel(png, j)
-                st.image(panel if panel is not None else str(png), width=SHEET_WIDTH)
-                st.caption(drift_note or f"The hunt's chart, from review sheet {k} of {total} "
-                                         f"({hunt_view.panel_name(j)}).")
-            elif payload is not None and payload.get("df") is not None:
-                fig = build_chart(pick.ticker, payload["df"], vcp=payload.get("vcp"),
-                                  levels=hunt_view.hunt_levels(pick.row, scan_lv),
-                                  marks=advisories.step3_marks(payload))
-                fig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=24, t=30, b=6))
-                if drift:
-                    fig.add_hline(y=drift[0], row=1, col=1, line_dash="dot", line_width=1,
-                                  line_color="#9e9e9e", annotation_text="today's pivot",
-                                  annotation_position="top left",
-                                  annotation_font_color="#9e9e9e")
-                st.plotly_chart(fig, width="stretch")
-                st.caption(drift_note or "The hunt left no review sheet for this stock: "
-                                         "today's price bars, with the hunt's levels.")
-            else:
-                st.info("No chart: the hunt left no review sheet for this stock and it is "
-                        "not in the latest scan.")
-
-        with colSide:
-            with st.container(border=True):
-                st.markdown(step_badge("Step 3", "The hunt's verdict"))
-                if pick.notes:
-                    st.markdown(pick.notes)
-                if nums["depths"] or nums["step3"]:
-                    st.caption(" · ".join(x for x in (f"contractions {nums['depths']}"
-                                                      if nums["depths"] else "",
-                                                      nums["step3"]) if x))
-            with st.container(border=True):
+            # Under the chart: the entry numbers, Step 2 and the catalyst, side by side.
+            colNum, colFund, colCat = st.columns([1, 1.2, 1.2])
+            with colNum, st.container(border=True):
                 st.markdown(step_badge("Step 4", "Entry numbers as of the hunt"))
-                st.markdown(f"**Pivot** {_fmt(nums['pivot'])} · buy zone to "
-                            f"{_fmt(nums['zone_hi'])} · **stop** {_fmt(nums['stop'])}")
+                st.markdown(f"**Pivot** {_fmt(tnums['pivot'])} · buy zone to "
+                            f"{_fmt(tnums['zone_hi'])} · **stop** {_fmt(tnums['stop'])}")
                 # Two bare dollar signs in one markdown string render as math.
-                st.markdown(f"**ADV** {_fmt(nums['adv_musd'], r'\${:.1f}M')} · max order "
-                            f"{_fmt(nums['max_order_usd'], r'\${:,.0f}')}")
-                ern = nums["earnings_in"]
+                st.markdown(f"**ADV** {_fmt(tnums['adv_musd'], r'\${:.1f}M')} · max order "
+                            f"{_fmt(tnums['max_order_usd'], r'\${:,.0f}')}")
                 st.markdown(f"**Earnings** {'n/a' if ern is None else f'in {ern}d'} · "
-                            f"heavy down days {_fmt(nums['dist_days'], '{:.0f}')} · RS "
-                            f"{_fmt(nums['rs'], '{:.0f}')} · VCP score "
-                            f"{_fmt(nums['q'], '{:.0f}')} · "
-                            f"fundamentals {_fmt(nums['fund'], '{:.0f}')}/{int(nums['f_max'])}")
-
-        # Row 2: Step 2 and the catalyst, side by side.
-        colFund, colCat = st.columns(2)
-        with colFund:
-            if payload is not None:
-                render_step2_panel(payload, help_popover=False)
-            else:
-                render_step2_from_hunt_row(pick.row, help_popover=False)
-        # The catalyst (the news reason buyers might want the stock), the books' third
-        # element, summarised from the hunt's headlines.
-        with colCat, st.container(border=True):
-            st.markdown(step_badge("Catalyst", "why would institutions want it now?"),
-                        help="For information only: the catalyst never changes a verdict.")
-            cat = catalysts.get(pick.ticker)
-            if not cat:
-                st.caption("Not read for this hunt.")
-            else:
-                sent = str(cat.get("sentiment") or "")
-                scol_ = {"positive": "green", "negative": "red", "mixed": "orange"}.get(sent, "blue")
-                st.markdown(f":blue-background[{cat.get('category') or '?'}] "
-                            f":{scol_}-background[{sent or '?'}]  "
-                            + str(cat.get("summary") or ""))
-                srcs = [s for s in (cat.get("sources") or []) if isinstance(s, dict)]
-                if srcs:
-                    st.caption("  \n".join(
-                        f"{s.get('date') or ''} · [{s.get('title') or s.get('url')}]"
-                        f"({s.get('url') or '#'}) — {s.get('publisher') or ''}"
-                        for s in srcs))
-            st.caption("**Look further:** " + " · ".join(
-                f"[{label}]({url})" for label, url in hunt_view.manual_links(pick.ticker)))
+                            f"heavy down days {_fmt(tnums['dist_days'], '{:.0f}')} · RS "
+                            f"{_fmt(tnums['rs'], '{:.0f}')} · VCP score "
+                            f"{_fmt(tnums['q'], '{:.0f}')} · "
+                            f"fundamentals {_fmt(tnums['fund'], '{:.0f}')}/{int(tnums['f_max'])}")
+                if tnums["depths"]:
+                    st.caption(f"contractions {tnums['depths']}")
+            with colFund:
+                if tpay is not None:
+                    render_step2_panel(tpay, help_popover=False)
+                else:
+                    render_step2_from_hunt_row(drow, help_popover=False)
+            # The catalyst (the news reason buyers might want the stock), the books' third
+            # element, summarised from the hunt's headlines.
+            with colCat, st.container(border=True):
+                st.markdown(step_badge("Catalyst", "why would institutions want it now?"),
+                            help="For information only: read from the hunt's headlines.")
+                cat = hunt_view.load_catalysts(hunt_path).get(tt)
+                if not cat:
+                    st.caption("Not read for this hunt.")
+                else:
+                    sent = str(cat.get("sentiment") or "")
+                    scol_ = {"positive": "green", "negative": "red",
+                             "mixed": "orange"}.get(sent, "blue")
+                    st.markdown(f":blue-background[{cat.get('category') or '?'}] "
+                                f":{scol_}-background[{sent or '?'}]  "
+                                + str(cat.get("summary") or ""))
+                    srcs = [x for x in (cat.get("sources") or []) if isinstance(x, dict)]
+                    if srcs:
+                        st.caption("  \n".join(
+                            f"{x.get('date') or ''} · [{x.get('title') or x.get('url')}]"
+                            f"({x.get('url') or '#'}) — {x.get('publisher') or ''}"
+                            for x in srcs))
+                st.caption("**Look further:** " + " · ".join(
+                    f"[{label}]({url})" for label, url in hunt_view.manual_links(tt)))
 
 # ---- Narrative ---------------------------------------------------------------------- #
 with tab_narr:
