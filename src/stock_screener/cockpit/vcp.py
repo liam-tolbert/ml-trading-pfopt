@@ -53,10 +53,6 @@ UNIFORM_TIGHT_PCT = 6.5    # …or at/below this absolute size: in a flat, quiet
                            # tight
 NEAR_HIGH_PCT = 25.0       # max % below the 52-week high
 LOOKBACK_BARS = 325        # ~65 weeks of trading days
-RMV_TIGHT_MAX = 30.0       # below the pivot the base passes only if RMV (0-100) is this low.
-                           # At/above the pivot a breakout is a burst of movement, so RMV stops
-                           # rejecting. The below-pivot rejection MUST stay: without it, jumpy
-                           # low-quality stocks pass.
 MIN_LEG_BARS = 2           # a trough at least this many bars after its peak. A 2-day shakeout
                            # can be the real final contraction of a quiet stock.
 MIN_BASE_WEEKS = 2.0       # shorter than this isn't a base
@@ -287,12 +283,10 @@ def detect_vcp(price_data: pd.DataFrame, current_price: float, phase_info: Dict,
     near_high = dist_high <= NEAR_HIGH_PCT
 
     pivot_price = max((c['peak_price'] for c in contractions), default=None)
-    below_pivot = bool(pivot_price and current_price < pivot_price)
     in_buy_zone = bool(pivot_price
                        and pivot_price * (1 - NEAR_PIVOT_BAND)
                        <= current_price
                        <= pivot_price * (1 + BUY_ZONE_PCT))
-    rmv_ok = rmv_now <= RMV_TIGHT_MAX or not below_pivot
 
     fresh = leg_age_weeks <= MAX_LEG_AGE_WEEKS
     long_enough = base_length_weeks >= MIN_BASE_WEEKS
@@ -300,7 +294,8 @@ def detect_vcp(price_data: pd.DataFrame, current_price: float, phase_info: Dict,
                        and (depths[-1] <= depths[0] * 0.8
                             or depths[-1] <= UNIFORM_TIGHT_PCT))
 
-    structure_ok = bool(
+    # RMV is returned for display and MUST NOT decide is_vcp or the tier.
+    is_vcp = bool(
         min_contractions <= cnt <= max_contractions
         and contraction_quality >= TIGHTEN_MIN_PCT
         and final_tight
@@ -308,7 +303,6 @@ def detect_vcp(price_data: pd.DataFrame, current_price: float, phase_info: Dict,
         and long_enough
         and fresh
     )
-    is_vcp = structure_ok and rmv_ok
 
     # Tier C MUST be only a safe exclusion, one that can't be a setup.
     if cnt == 0 or not fresh:

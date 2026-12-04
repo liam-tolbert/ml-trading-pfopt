@@ -23,7 +23,7 @@ def test_vcp_detects_tightening_bases():
     assert v["contractions"][-1]["trough_date"] == max(c["trough_date"] for c in v["contractions"])
 
     # Shallow tight base (~8→5%) that the vendored detector reported as cc=0. The final leg is
-    # longer/calmer than the advance into it, so RMV bottoms in the base (the strict vol gate).
+    # longer/calmer than the advance into it, so RMV bottoms in the base.
     df2 = _lin_series([(60, 130), (8, 119.6), (8, 128), (12, 121.6), (16, 127)])
     v2 = detect_vcp(df2, float(df2["Close"].iloc[-1]), {}, thr=0.04)
     assert v2["is_vcp"] is True and v2["contraction_count"] >= 2, v2["pattern_details"]
@@ -150,11 +150,12 @@ def test_scan_rmv_display_reuses_vcp():
     assert abs(real - base_last) < 1e-9
 
 
-def test_rmv_gate_vetoes_below_pivot_only():
-    """RMV semantics (benchmarked): while price is still BELOW the pivot the base should be
-    quiet, so a loud tape is vetoed. AT/ABOVE the pivot a breakout IS a burst of movement —
-    RMV reads high at exactly the moment a setup completes (the SMBC false-negative class) —
-    so it must NOT veto there; structure alone decides."""
+def test_rmv_never_decides_the_tier():
+    """RMV is reported and never decides ``is_vcp`` or the tier: the legs alone do. Until
+    2026-12-03 a base under its top needed RMV at most 30. On the six saved scans that rule
+    caused 47% of the day-to-day exits from tier A, and it kept 10 of the user's 99
+    benchmark setups out on its own (§6.133). The loud tape here has the same legs as the
+    calm one and reads RMV 100."""
     from src.stock_screener.cockpit.vcp import detect_vcp
 
     base_legs = [(100, 150), (10, 126), (8, 148), (10, 131.7), (8, 146),
@@ -169,10 +170,8 @@ def test_rmv_gate_vetoes_below_pivot_only():
     vh = detect_vcp(hot, float(hot["Close"].iloc[-1]), {}, thr=0.04)
 
     assert vc["is_vcp"] is True, vc["pattern_details"]
-    # below the pivot with a whipsawing tape -> RMV (or the churned structure) must reject
-    assert vl["is_vcp"] is False, (vl["rmv"], vl["pattern_details"])
-    assert vl["rmv"] > vc["rmv"], (vl["rmv"], vc["rmv"])
-    # at the pivot mid-breakout the RMV burst must NOT veto a valid structure
+    assert vl["rmv"] > 30 > vc["rmv"], (vl["rmv"], vc["rmv"])
+    assert vl["is_vcp"] is True and vl["tier"] == "A", (vl["tier"], vl["pattern_details"])
     assert vh["is_vcp"] is True, (vh["rmv"], vh["pattern_details"])
     assert vh["rmv"] > vc["rmv"], (vh["rmv"], vc["rmv"])
     assert vh["tier"] == "A", (vh["tier"], vh["pattern_details"])

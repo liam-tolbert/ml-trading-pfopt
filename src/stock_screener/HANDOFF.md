@@ -185,8 +185,8 @@ manual legacy holdings can never poison "flat". Two consecutive tagged losses �
 **Fail direction is asymmetric by design:** unknown → manual path OPEN (the human judges), unattended
 executor CLOSED.
 
-**Judging a base.** RMV is the tightness discriminator (<25 tight, >45 loose) — tightening legs and
-`fund_score` can flatter a loose base. Read raw rev/EPS YoY, not `fund_score` (it counts n/a as a
+**Judging a base.** RMV is a tightness read for the eye (<25 tight, >45 loose), not a tier
+rule (§6.133) — tightening legs and `fund_score` can flatter a loose base. Read raw rev/EPS YoY, not `fund_score` (it counts n/a as a
 fail). Never hard-gate on fundamentals: patchy yfinance data would drop *thin-data* names, not weak
 ones — the same never-miss failure the VCP gate had. Shrink the list with **Tier A + RS** instead.
 **F (`fund_score`) is 0–8** (§6.89): revenue ≥ 20%, EPS ≥ 20%, EPS accelerating, margin expanding,
@@ -375,8 +375,8 @@ Constants and API facts that are expensive to rediscover. Change one only with a
   between, the tops stay within **1.15×**, and it is ≥ **0.9×** as deep as the leg after it,
   **one** exception tolerated. At most 6 legs. On the 200 old charts the exception is what
   moved most YES charts from A to B (§6.109).
-- **RMV veto is conditional** — only while price is *below* the pivot (a breakout IS a volatility
-  burst; SMBC read RMV 100 mid-breakout). Cutoff **30**.
+- **RMV never decides the tier (§6.133).** It is computed, returned and shown. The legs alone
+  decide `is_vcp`.
 - **Sanity rules:** leg ≥ **2** bars (quiet climbers have genuine 2-day final shakeouts) · base ≥
   **2.0** weeks · newest leg ≤ **13** weeks · **dead tape** = median daily true-range% over the
   last 42 bars < **1%** (median, not max — one pop-day defeats a max rule). Dead-tape runs only
@@ -576,10 +576,19 @@ scan. **IP/proxy rotation was raised and rejected** — ToS-violating and the wr
     pre-registration and is not shipped; its patch is
     `data/cockpit/hunt/bench-2026-12-01-bronco/base_stop_rule.patch`. The shortlist dropped
     bronco (the user judges tightness); the rules review still uses it.
-  - **Tier A loses setups from week to week (§6.130, §6.131).** About half the Tier A list
-    changes each week. Of 42 hidden setups that left it, 24 were moved to tier B (22 in the
-    saved scans' own tiers too) and 18 left the scan. 16 of the user's 99 benchmark setups
-    are tier B today, which the hunt never shows. Why the detector moves them is not measured.
+  - **Tier A still loses names from week to week (§6.130, §6.131, §6.133).** With the RMV
+    rule gone, 58% of the replayed Tier A list is there a week later (41% before) and 6 of
+    the user's 99 benchmark setups are tier B (16 before). What is left: two thirds of the
+    day-to-day exits are a new, deeper pullback breaking the leg rules, which is the
+    pattern ending; a third are price moving more than 10% from the base top, and over
+    half of those are back within five sessions. Dropping that band was replayed, not
+    registered (§6.133): it adds 10 shown names over six weeks, because the band is
+    measured from the base top and the shortlist from the hunt's pivot.
+  - **The blind check on the RMV change (§6.133).** Once 30 shown names that only the
+    change admits (RMV over 30 under the base top, read from the scan's frames) have a
+    Yes, Watch or No in the Triage decisions, compare their No share with the other shown
+    names over the same weeks. More than 20 points higher reopens the rule. The numbers
+    are Claude's choice; the user can overrule them.
   - **Earnings hides some setups for good (§6.131).** Of 32 setups hidden for earnings, 6
     were up 9% or more 20 trading days after closing over the pivot, and most were tier B by
     the next scan, so no list showed them again. A post-earnings second look is an idea,
@@ -590,7 +599,8 @@ scan. **IP/proxy rotation was raised and rejected** — ToS-violating and the wr
 - **The weekly shortlist is live (§6.128–§6.132).** `hunt shortlist` hides a Tier A name only
   for a close under the 200-day in the base, more than 5% past or below the pivot, earnings
   within 21 days, or the user's No on the same base in the last 8 weeks; there is no limit on
-  the count. Replayed on five saved scans it showed 12 to 43 names a week out of 55 to 121.
+  the count. Replayed on six saved scans with today's detector (§6.133) it shows 17 to 75
+  names a week out of 138 to 243.
   The Triage tab's answers go to `data/cockpit/hunt/decisions.csv` on the Pi (pulled as
   `decisions.pi.csv`). They are new labels; scoring anything against them waits for a couple
   of months of them. The unattended run's allowlist could also deny edits to
