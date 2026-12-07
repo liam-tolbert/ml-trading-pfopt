@@ -8,7 +8,6 @@ mis-remembered boundaries are precisely why this pipeline exists.
 """
 from __future__ import annotations
 
-import re
 import sys
 import tempfile
 from pathlib import Path
@@ -109,7 +108,7 @@ def test_bucket_boundaries():
     ok("-3.01% is below", pl.bucket(-3.01) == "below")
 
 
-def test_diagnostics_and_gates():
+def test_diagnostics_and_volume_confirmation():
     b = _bundle()
     cand = pl.candidates(b)
     diag = pl.diagnostics(b, cand)
@@ -147,99 +146,28 @@ def test_diagnostics_and_gates():
     ok("max_order_usd is 2% of the 20-day dollar volume",
        abs(a["max_order_usd"] - 0.02 * _adv) < 1.0)
 
-    verdicts = {t: {"ticker": t, "verdict": "PASS", "notes": ""} for t in diag.ticker}
-    g = pl.gates(diag, verdicts, min_fund=0)
-    ok("AAA in buy zone", any(r["ticker"] == "AAA" for r in g["buy_zone"]))
-    ok("BBB approaching", any(r["ticker"] == "BBB" for r in g["approaching"]))
+    rows = {r["ticker"]: r for r in diag.to_dict("records")}
+    ddd = rows["DDD"]
     ok("DDD volume-confirmed at exactly 1.50x",
-       [r["ticker"] for r in g["volume_confirmed"]] == ["DDD"])
+       [t for t, r in rows.items() if pl.volume_confirmed(r)] == ["DDD"])
     ok("the ratio is the prior-50 average, today's bar excluded",
-       abs(float(diag[diag.ticker == "DDD"].iloc[0]["volume_ratio"]) - 1.50) < 1e-9)
+       abs(float(ddd["volume_ratio"]) - 1.50) < 1e-9)
     ok("hunt confirms on the shared doctrine ratio, not its own",
        pl.VOL_CONFIRM_RATIO == 1.5)
-    d2 = diag.copy()
-    d2.loc[d2.ticker == "DDD", "vs_pivot_pct"] = 6.0
-    g_ext = pl.gates(d2, verdicts, min_fund=0)
+    ok("just under 1.5x is not a confirmation",
+       not pl.volume_confirmed({**ddd, "volume_ratio": 1.49}))
     ok("a breakout past the buy zone is not a confirmation (no chasing)",
-       g_ext["volume_confirmed"] == []
-       and any(r["ticker"] == "DDD" for r in g_ext["past_entry"]))
-    ok("EEE blocked at exactly 21 days",
-       [r["ticker"] for r in g["earnings_blocked"]] == ["EEE"])
-    ok("blocked name appears in no bucket",
-       all(r["ticker"] != "EEE" for k in ("buy_zone", "approaching", "below", "past_entry")
-           for r in g[k]))
-
-    g2 = pl.gates(diag, verdicts, min_fund=2)
-    ok("min_fund=2 drops DDD (F=1) from buckets",
-       all(r["ticker"] != "DDD" for k in ("buy_zone", "approaching") for r in g2[k]))
-
-    verdicts["AAA"]["verdict"] = "FAIL"
-    g3 = pl.gates(diag, verdicts)
-    ok("FAIL names never reach a bucket",
-       all(r["ticker"] != "AAA" for r in g3["buy_zone"]))
-
-
-def test_verdict_bookkeeping():
-    b = _bundle()
-    diag = pl.diagnostics(b, pl.candidates(b))
-    with tempfile.TemporaryDirectory() as td:
-        p = Path(td) / "verdicts.csv"
-        pl.append_verdicts(p, [{"ticker": "AAA", "verdict": "PASS", "notes": "x"},
-                               {"ticker": "BBB", "verdict": "PASS-", "notes": "y"}])
-        probs = pl.validate_verdicts(p, diag)
-        ok("missing tickers reported", any("DDD" in q and "missing" in q for q in probs))
-        pl.append_verdicts(p, [{"ticker": "DDD", "verdict": "FAIL", "notes": ""},
-                               {"ticker": "EEE", "verdict": "FAIL", "notes": ""},
-                               {"ticker": "EEE", "verdict": "FAIL", "notes": "dup"}])
-        probs = pl.validate_verdicts(p, diag)
-        ok("duplicate detected", any("EEE" in q and "2 verdicts" in q for q in probs))
-        try:
-            pl.append_verdicts(p, [{"ticker": "Q", "verdict": "BUY", "notes": ""}])
-            ok("bad verdict rejected", False)
-        except pl.HuntError:
-            ok("bad verdict rejected", True)
-
-
-def test_append_batch():
-    """`append-verdicts --file` is how an unattended review records a batch: its tool
-    allowlist cannot cover a free-form shell append. A rejected batch writes nothing, so
-    re-running one after a crash cannot double-count a ticker."""
-    b = _bundle()
-    diag = pl.diagnostics(b, pl.candidates(b))
-    with tempfile.TemporaryDirectory() as td:
-        p, batch = Path(td) / "verdicts.csv", Path(td) / "verdicts_batch_01.csv"
-
-        def rejected(text: str) -> bool:
-            batch.write_text(text, encoding="utf-8")
-            before = p.read_text(encoding="utf-8") if p.exists() else None
-            try:
-                pl.append_batch(p, batch, diag)
-                return False
-            except pl.HuntError:
-                return before == (p.read_text(encoding="utf-8") if p.exists() else None)
-
-        batch.write_text('ticker,verdict,notes\nAAA,PASS,"OK; tight, quiet"\n'
-                         'BBB,PASS-,CAV:loose; y\n', encoding="utf-8")
-        ok("batch appended", pl.append_batch(p, batch, diag) == 2)
-        ok("a quoted comma survives the round trip",
-           pl.read_verdicts(p)["AAA"]["notes"] == "OK; tight, quiet")
-        ok("re-running a batch is rejected, nothing written",
-           rejected("ticker,verdict,notes\nAAA,PASS,OK; again\nDDD,FAIL,DQ:no-base; z\n"))
-        ok("a non-candidate is rejected", rejected("ticker,verdict,notes\nCCC,PASS,OK; x\n"))
-        ok("a ticker repeated in the batch is rejected",
-           rejected("ticker,verdict,notes\nDDD,PASS,OK; x\nDDD,FAIL,DQ:no-base; y\n"))
-        ok("a bad verdict is rejected", rejected("ticker,verdict,notes\nDDD,BUY,OK; x\n"))
-        ok("a note without a code is rejected", rejected("ticker,verdict,notes\nDDD,FAIL,z\n"))
-        ok("a caveat on a FAIL is rejected",
-           rejected("ticker,verdict,notes\nDDD,FAIL,CAV:loose; z\n"))
-        ok("a batch without the header is rejected", rejected("DDD,PASS,OK; x\n"))
-        ok("an empty batch is rejected", rejected(""))
-        ok("a missing batch file is rejected",
-           _raises(lambda: pl.append_batch(p, Path(td) / "absent.csv", diag)))
-        batch.write_text("ticker,verdict,notes\nDDD,FAIL,DQ:expanding; z\n"
-                         "EEE,FAIL,DQ:v-shape; w\n", encoding="utf-8")
-        pl.append_batch(p, batch, diag)
-        ok("batches add up to a clean validation", pl.validate_verdicts(p, diag) == [])
+       not pl.volume_confirmed({**ddd, "vs_pivot_pct": 6.0}))
+    ok("heavy volume without today's breakout is not a confirmation",
+       not pl.volume_confirmed({**ddd, "breakout_today": 0}))
+    ok("a row read back from the CSV confirms the same way",
+       pl.volume_confirmed({"vs_pivot_pct": "2.0", "breakout_today": "1",
+                            "volume_ratio": "1.5"}))
+    ok("a missing or empty number reads as not confirmed",
+       not pl.volume_confirmed({}) and not pl.volume_confirmed({**ddd, "volume_ratio": ""}))
+    ok("earnings block at exactly 21 days",
+       pl._earnings_blocked(21) and not pl._earnings_blocked(22)
+       and not pl._earnings_blocked(None))
 
 
 def _raises(fn) -> bool:
@@ -250,43 +178,88 @@ def _raises(fn) -> bool:
         return True
 
 
+_META = {"scan_time": "2026-08-23 15:50", "regime": {"regime": "RISK-ON", "phase2_pct": 30.5},
+         "n_scanned": 6, "n_passed_template": 6, "n_tier_a": 5, "n_eligible": 4, "min_rs": 70}
+
+
+def _hunt_folder(d: Path, diag: pd.DataFrame, meta: dict = _META) -> pd.DataFrame:
+    """Write diagnostics.csv, meta.json and shortlist.csv into ``d``, as `candidates` and
+    `shortlist` leave them. Returns the shortlist: AAA, BBB and DDD shown, EEE hidden for
+    earnings."""
+    import json
+    from src.stock_screener.hunt import shortlist as sh
+    d.mkdir(parents=True, exist_ok=True)
+    diag.to_csv(d / "diagnostics.csv", index=False)
+    (d / "meta.json").write_text(json.dumps(meta))
+    sl = sh.shortlist(diag)
+    sl.to_csv(d / "shortlist.csv", index=False)
+    return sl
+
+
 def test_report_builds():
+    """The report is the shortlist, the volume-confirmed names, the watchlist's status and
+    the Tier A table. Until the rules review was removed (§6.134) it was built on verdicts:
+    PASS tiles, buy-zone and approaching tables, a fundamentals table. It refuses a folder
+    with no shortlist.csv, so a hunt from before the shortlist keeps the report it has."""
     import json
     from src.stock_screener.hunt.report import build_report
     b = _bundle()
     diag = pl.diagnostics(b, pl.candidates(b))
-    with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        diag.to_csv(d / "diagnostics.csv", index=False)
-        pl.append_verdicts(d / "verdicts.csv",
-                           [{"ticker": t, "verdict": v, "notes": "n"}
-                            for t, v in [("AAA", "PASS"), ("BBB", "PASS"),
-                                         ("DDD", "PASS-"), ("EEE", "FAIL")]])
-        (d / "meta.json").write_text(json.dumps(
-            {"scan_time": "2026-08-23 15:50", "regime": {"regime": "RISK-ON",
-             "phase2_pct": 30.5}, "n_scanned": 6, "n_passed_template": 6,
-             "n_tier_a": 5, "n_eligible": 4, "min_rs": 70}))
-        out = build_report(d, min_fund=0)
-        html = out.read_text(encoding="utf-8")
-        # §6.89: the fixture's step2 holds the four older checks, so F reads out of 4
-        ok("F out of the payload's check count", "</b>/4</td>" in html
-           and "</b>/8</td>" not in html)
-        eight = diag.copy()
-        eight["f_max"] = 8
-        eight.to_csv(d / "diagnostics.csv", index=False)
-        ok("F out of 8 on a scan with the eight checks",
-           "</b>/8</td>" in build_report(d, min_fund=6).read_text(encoding="utf-8"))
-        diag.to_csv(d / "diagnostics.csv", index=False)
-        for frag in ("Weekend Hunt", "In the buy zone", "Approaching pivot",
-                     "Volume-confirmed", "Step-2 fundamentals", "Code&nbsp;33", "Full review",
-                     "RS line", "Groups among PASS names", "AAA", "EEE"):
-            ok(f"report contains {frag!r}", frag in html)
+    real_watchlist = pl._watchlist_tickers
+    pl._watchlist_tickers = lambda: ["AAA", "EEE", "QQQ"]
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "2026-08-23"
+            d.mkdir()
+            diag.to_csv(d / "diagnostics.csv", index=False)
+            (d / "meta.json").write_text(json.dumps(_META))
+            (d / "report.html").write_text("the stored report", encoding="utf-8")
+            ok("no shortlist.csv: the report refuses and the stored one is untouched",
+               _raises(lambda: build_report(d))
+               and (d / "report.html").read_text(encoding="utf-8") == "the stored report")
+            sl = _hunt_folder(d, diag)
+            ok("the fixture's shortlist shows AAA, BBB, DDD and hides EEE for earnings",
+               sorted(sl.loc[sl["shown"] == 1, "ticker"]) == ["AAA", "BBB", "DDD"]
+               and dict(zip(sl["ticker"], sl["reason"]))["EEE"] == "earnings")
+            html = build_report(d).read_text(encoding="utf-8")
+            # §6.89: the fixture's step2 holds the four older checks, so F reads out of 4
+            ok("F out of the payload's check count", "/4</td>" in html and "/8</td>" not in html)
+            eight = diag.copy()
+            eight["f_max"] = 8
+            eight.to_csv(d / "diagnostics.csv", index=False)
+            ok("F out of 8 on a scan with the eight checks",
+               "/8</td>" in build_report(d).read_text(encoding="utf-8"))
+            diag.to_csv(d / "diagnostics.csv", index=False)
+            for frag in ("Weekend Hunt", "Shortlist <span", "Volume-confirmed breakouts",
+                         "Watchlist <span", "Tier A <span", "RS line", "Ern d", "AAA", "EEE"):
+                ok(f"report contains {frag!r}", frag in html)
+            for gone in ("In the buy zone", "Approaching pivot", "Step-2 fundamentals",
+                         "Full review", "UNREVIEWED", "Reviewer"):
+                ok(f"report no longer contains {gone!r}", gone not in html)
+            ok("DDD, shown and confirmed, carries the mark and is named in its section",
+               html.count('<span class="pill p">volume confirmed</span>') == 1
+               and "state (1)" in html and '<p class="method">DDD</p>' in html)
+            ok("each watchlist name reads shown, hidden with its reason, or not Tier A",
+               '<span class="tk">AAA</span><span class="pill p">shown</span>'
+               '<span class="wln">+2.0% vs pivot</span>' in html
+               and '<span class="tk">EEE</span><span class="pill c">hidden: earnings soon</span>'
+               in html
+               and '<span class="tk">QQQ</span><span class="pill o">not Tier A</span></div>'
+               in html)
+            ok("the Tier A table gives every name its shortlist status",
+               html.count('<td><span class="pill p">shown</span></td>') == 3
+               and html.count('<td><span class="pill c">hidden: earnings soon</span></td>') == 1)
+            pl._watchlist_tickers = lambda: []
+            ok("an empty watchlist says so",
+               "The watchlist is empty." in build_report(d).read_text(encoding="utf-8"))
+    finally:
+        pl._watchlist_tickers = real_watchlist
 
 
 def test_narrative_markdown():
-    """The reviewer's narrative.md is rendered by the report's own small Markdown
-    renderer: no dependency the Pi image lacks, and the text is escaped first, so a
-    verdict note cannot inject markup."""
+    """The skill's narrative.md is rendered by the report's own small Markdown renderer:
+    no dependency the Pi image lacks, and the text is escaped first, so it cannot inject
+    markup."""
     from src.stock_screener.hunt.report import md_to_html
     html = md_to_html("# Regime\n\nA **weak** *risk-on* tape with `MU` leading.\n\n"
                       "- first\n- second\n\n1. one\n2) two\n\n"
@@ -302,58 +275,56 @@ def test_narrative_markdown():
 
 
 def test_report_mirror():
-    """report.html is the Friday run's deliverable: the narrative under "Reviewer's read",
-    the sheets under their verdicts, and a copy of the page with its sheets in the docs
-    folder. None of it needs matplotlib, so this runs on the deploy gate too."""
+    """report.html is the Friday run's deliverable: the narrative under "This week's read",
+    each sheet under its tickers and the user's calls, and a copy of the page with its
+    sheets in the docs folder. None of it needs matplotlib, so this runs on the deploy gate
+    too."""
     import json
     from src.stock_screener.hunt import report as rp
+    from src.stock_screener.hunt import shortlist as sh
     b = _bundle()
-    # The report's watchlist audit MUST NOT depend on the watchlist on this machine's disk.
+    # The report's watchlist status MUST NOT depend on the watchlist on this machine's disk.
     real_watchlist = pl._watchlist_tickers
     pl._watchlist_tickers = lambda: ["AAA", "QQQ"]
     try:
         diag = pl.diagnostics(b, pl.candidates(b))
         with tempfile.TemporaryDirectory() as td:
-            d = Path(td) / "hunt"
-            d.mkdir()
-            diag.to_csv(d / "diagnostics.csv", index=False)
-            pl.append_verdicts(d / "verdicts.csv",
-                               [{"ticker": "AAA", "verdict": "PASS", "notes": "$2M ADV caps at $40k"},
-                                {"ticker": "BBB", "verdict": "PASS", "notes": "n"},
-                                {"ticker": "DDD", "verdict": "PASS-", "notes": "n"}])
-            (d / "meta.json").write_text(json.dumps(
-                {"scan_time": "2026-08-23 15:50", "regime": {"regime": "RISK-ON"},
-                 "n_scanned": 6, "n_passed_template": 6, "n_tier_a": 5, "n_eligible": 4,
-                 "min_rs": 70}))
-            st = rp.load_state(d, 0)
-            ok("the state's buckets come from pipeline.gates",
-               [r["ticker"] for r in st.buckets["buy_zone"]] == ["AAA"]
-               and [r["ticker"] for r in st.buckets["approaching"]] == ["BBB"])
+            d = Path(td) / "2026-08-23"
+            _hunt_folder(d, diag)
+            st = rp.load_state(d)
+            ok("the state is the diagnostics rows and the meta",
+               [r["ticker"] for r in st.diag_rows] == list(diag["ticker"])
+               and st.meta["n_tier_a"] == 5)
             html = rp.build_report(d).read_text(encoding="utf-8")
             ok("no narrative, no sheets: neither section is rendered",
-               "Reviewer&rsquo;s read" not in html and 'class="sheet"' not in html)
+               "This week&rsquo;s read" not in html and 'class="sheet"' not in html)
 
             charts = d / "charts"
             charts.mkdir()
             for name in ("sheet_001.png", "sheet_002.png"):
                 (charts / name).write_bytes(b"not a real PNG; only its name matters")
             ok("no index, sheet count off the default size: sheets kept, tickers unknown",
-               [tk for _, tk in rp.review_sheets(d, st.diag_rows)] == [None, None])
+               [tk for _, tk in rp.chart_sheets(d, st.diag_rows)] == [None, None])
             (charts / "sheets.json").write_text(json.dumps(
-                {"sheet_001.png": ["AAA", "BBB", "DDD"], "sheet_002.png": ["EEE"],
+                {"sheet_001.png": ["AAA", "BBB"], "sheet_002.png": ["DDD"],
                  "sheet_003.png": ["GONE"]}))
             ok("the index names each sheet's tickers; a sheet missing on disk is dropped",
-               [(p.name, tk) for p, tk in rp.review_sheets(d, st.diag_rows)]
-               == [("sheet_001.png", ["AAA", "BBB", "DDD"]), ("sheet_002.png", ["EEE"])])
+               [(p.name, tk) for p, tk in rp.chart_sheets(d, st.diag_rows)]
+               == [("sheet_001.png", ["AAA", "BBB"]), ("sheet_002.png", ["DDD"])])
             (d / "narrative.md").write_text("# Read\n\nTwo **names** stand out.\n",
                                             encoding="utf-8")
+            (Path(td) / sh.DECISIONS_CSV).write_text(
+                ",".join(sh.DECISION_COLUMNS)
+                + "\nAAA,2026-08-23,watch,100,1,2026-08-24T10:00:00\n",
+                encoding="utf-8")
             html = rp.build_report(d).read_text(encoding="utf-8")
             ok("report embeds the narrative and the sheets",
-               "Reviewer&rsquo;s read" in html and "<b>names</b>" in html
+               "This week&rsquo;s read" in html and "<b>names</b>" in html
                and 'src="charts/sheet_001.png"' in html and "Sheet 2 of 2" in html
                and html.count('class="sheet"') == 2)
-            ok("an unreviewed name on a sheet reads UNREVIEWED",
-               "UNREVIEWED" in html and "KeyError" not in html)
+            ok("a sheet lists its tickers, each with the user's call when there is one",
+               '<span class="tk">AAA</span><span class="wln">watch</span>' in html
+               and '<span class="tk">BBB</span><span class="wln"></span>' in html)
 
             docs = Path(td) / "docs" / "2026-08-23"
             (docs / "charts").mkdir(parents=True)
@@ -384,9 +355,9 @@ def test_load_state_tolerates_gaps():
     pl._watchlist_tickers = lambda: []
     try:
         with tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            (d / "meta.json").write_text(json.dumps({"scan_time": "2026-08-23 15:50",
-                                                     "regime": {}, "min_rs": 70}))
+            d = Path(td) / "2026-08-23"
+            _hunt_folder(d, diag, {"scan_time": "2026-08-23 15:50", "regime": {},
+                                   "min_rs": 70})
             gappy = diag.copy()
             gappy.loc[gappy.ticker == "AAA", "adv_musd"] = None
             gappy.loc[gappy.ticker == "AAA", "max_order_usd"] = None
@@ -467,8 +438,8 @@ def test_news_feeds():
 
 
 def test_report_catalyst_line():
-    """The catalyst read is a label beside a PASS name, never a gate: the report shows it
-    under the row's notes when ``catalyst.json`` has it and ignores a malformed file."""
+    """The catalyst read is a label beside a shown name: the report puts it in the name's
+    shortlist row when ``catalyst.json`` has it, and ignores a malformed file."""
     import json
     from src.stock_screener.hunt import report as rp
     b = _bundle()
@@ -477,12 +448,8 @@ def test_report_catalyst_line():
     pl._watchlist_tickers = lambda: []
     try:
         with tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            diag.to_csv(d / "diagnostics.csv", index=False)
-            pl.append_verdicts(d / "verdicts.csv",
-                               [{"ticker": "AAA", "verdict": "PASS", "notes": "tight"}])
-            (d / "meta.json").write_text(json.dumps({"scan_time": "2026-08-23 15:50",
-                                                     "regime": {}, "min_rs": 70}))
+            d = Path(td) / "2026-08-23"
+            _hunt_folder(d, diag)
             (d / "catalyst.json").write_text(json.dumps({
                 "aaa": {"category": "contract", "sentiment": "positive",
                         "summary": "A $2B award <reported> Monday.",
@@ -493,7 +460,7 @@ def test_report_catalyst_line():
             ok("catalysts load keyed by upper-case ticker, non-dict entries dropped",
                list(cats) == ["AAA"] and cats["AAA"]["category"] == "contract")
             html = rp.build_report(d).read_text(encoding="utf-8")
-            ok("the buy-zone row carries the catalyst line, escaped",
+            ok("the shown name's row carries the catalyst line, escaped",
                "contract &middot; positive" in html and "&lt;reported&gt;" in html)
             (d / "catalyst.json").write_text("{not json", encoding="utf-8")
             ok("a malformed file reads as no catalysts and the report still builds",
@@ -539,443 +506,62 @@ def test_equity_and_full_position():
            and row["full_position_usd"] == round(0.05 * equity))
 
 
-def test_note_codes():
-    """Each verdict note opens with codes from a fixed list, so a verdict that changes
-    from one week to the next shows which reason changed."""
-    ok("a good PASS", pl.parse_note_codes("PASS", "OK; 12-8-4 legs") == [])
-    ok("a good PASS- with two caveats under one prefix",
-       pl.parse_note_codes("PASS-", "CAV:loose,no-dryup; 12-9-9 legs, DU 1.1x") == [])
-    ok("each caveat with its own prefix", pl.parse_note_codes("PASS-", "CAV:loose,CAV:late") == [])
-    ok("a good FAIL", pl.parse_note_codes("FAIL", "DQ:v-shape; straight up") == [])
-    ok("no code", pl.parse_note_codes("PASS", "nice base") != [])
-    ok("an empty note", pl.parse_note_codes("PASS", "") == ["no code"])
-    ok("an unknown code", any("unknown" in q for q in pl.parse_note_codes("FAIL", "DQ:ugly; x")))
-    ok("a caveat on a FAIL", any("belongs to PASS-" in q
-                                 for q in pl.parse_note_codes("FAIL", "CAV:loose; x")))
-    ok("a disqualifier on a PASS-", any("belongs to FAIL" in q
-                                       for q in pl.parse_note_codes("PASS-", "DQ:no-base; x")))
-    ok("two disqualifiers on a FAIL", any("exactly one" in q for q in
-                                          pl.parse_note_codes("FAIL", "DQ:no-base,v-shape; x")))
-    ok("text after the semicolon may hold commas and colons",
-       pl.parse_note_codes("PASS-", "CAV:thin; ADV $2M, cap: $40k") == [])
-
-
-def test_compare_verdicts():
-    a = {"AAA": {"verdict": "PASS", "notes": "OK"}, "BBB": {"verdict": "PASS-", "notes": "x"},
-         "CCC": {"verdict": "FAIL", "notes": "y"}, "DDD": {"verdict": "PASS", "notes": ""}}
-    b = {"AAA": {"verdict": "PASS", "notes": "OK"}, "BBB": {"verdict": "FAIL", "notes": "z"},
-         "CCC": {"verdict": "FAIL", "notes": "y"}, "EEE": {"verdict": "PASS", "notes": ""}}
-    c = pl.compare_verdicts(a, b)
-    ok("compare counts the shared names", c["shared"] == 3)
-    ok("compare overall agreement", c["agree_pct"] == 66.7)
-    ok("compare agreement where either said PASS- or FAIL",
-       c["pass_minus_or_fail"] == {"n": 2, "agree_pct": 50.0})
-    ok("compare lists the changed name with both verdicts",
-       [(x["ticker"], x["a"], x["b"]) for x in c["changed"]] == [("BBB", "PASS-", "FAIL")])
-    ok("nothing shared: agreement unknown", pl.compare_verdicts(a, {})["agree_pct"] is None)
-
-
-# ---- the per-ticker reviewer ---------------------------------------------- #
-def _form(**kw) -> dict:
-    from src.stock_screener.hunt import reviewer as rv
-    f = {"pattern": "vcp", "swings_match": "yes", "right_side": "orderly_tightening",
-         "final_area": "tight", "volume": "drying_up", "pivot": "clear",
-         "character": "quick_recoveries", "base_count": "first_or_second",
-         "swings_seen": [], "sure": True}
-    f.update(kw)
-    f["evidence"] = {q: f"why {q}" for q in rv.FORM}
-    return f
-
-
-def _facts(**kw) -> dict:
-    f = {"swings": [], "legs": [{"from": "A", "to": "B", "depth_pct": 20.0},
-                                {"from": "C", "to": "D", "depth_pct": 10.0},
-                                {"from": "E", "to": "F", "depth_pct": 5.0}],
-         "leg_ratios": [0.5, 0.5], "dryup_ratio": 0.6, "closed_below_200_in_base": False}
-    f.update(kw)
-    return f
-
-
-def test_reviewer_form_and_schema():
-    from src.stock_screener.hunt import reviewer as rv
-    sch = rv.schema()
-    ok("the schema asks every form question plus swings, evidence and sure",
-       set(sch["required"]) == set(rv.FORM) | {"swings_seen", "evidence", "sure"}
-       and all(sch["properties"][q]["enum"] == list(a) for q, a in rv.FORM.items()))
-    ok("a full answer validates", rv.validate_form(_form()) == [])
-    ok("an answer off the list is caught", rv.validate_form(_form(volume="dry")) != [])
-    bad = _form()
-    del bad["evidence"]["pivot"]
-    ok("missing evidence is caught", rv.validate_form(bad) != [])
-    ok("a non-object is caught", rv.validate_form(None) == ["not an object"])
-    ok("the prompt hash is stable", rv.prompt_hash() == rv.prompt_hash()
-       and len(rv.prompt_hash()) == 12)
-
-
-def test_reviewer_facts_hide_the_gates():
-    """The reviewer judges the base only. RS, F, the quality score, the distance to the
-    pivot, days to earnings and dollar volume decide nothing in the verdict, so they are
-    never shown to it, and neither is the ticker."""
-    from src.stock_screener.hunt import reviewer as rv
-    b = _bundle()
-    diag = pl.diagnostics(b, pl.candidates(b))
-    row = diag.set_index("ticker").loc["AAA"].to_dict()
-    facts = rv.fact_sheet(b.result.payloads["AAA"], row)
-    ok("swings are lettered peak then trough",
-       [(s["label"], s["kind"]) for s in facts["swings"]] == [("A", "peak"), ("B", "trough")])
-    ok("legs carry depth, length and volume", facts["legs"][0]["depth_pct"] == 9.5
-       and facts["legs"][0]["bars"] == 6 and facts["legs"][0]["volume_x50"] is not None)
-    for key in ("rs", "fund", "q", "vs_pivot_pct", "earnings_in", "adv_musd", "max_order_usd",
-                "size_capped", "pivot", "close"):
-        ok(f"the facts leave out {key}", key not in facts)
-    prompt = rv.build_prompt(Path("w.png"), Path("d.png"), facts)
-    ok("the prompt names both images and not the ticker",
-       "w.png" in prompt and "d.png" in prompt and "AAA" not in prompt)
-    ok("the prompt shows the measured legs", "A->B  -9.5%" in prompt)
-    ok("an unmeasured value is left out of the prompt",
-       "Base depth over the market" not in prompt)
-
-
-def test_verdict_table():
-    from src.stock_screener.hunt import reviewer as rv
-    v = rv.verdict_from_form
-    ok("a clean form is PASS", v(_form(), _facts(), {})[:2] == ("PASS", ["OK"]))
-    ok("closing below the 200-day fails whatever the form says",
-       v(_form(), _facts(closed_below_200_in_base=True), {})[:2] == ("FAIL", ["DQ:below-200"]))
-    ok("a stop inside one typical day is a bronco", v(_form(), _facts(), {"stop_room": 0.9})[1]
-       == ["DQ:bronco"])
-    ok("a stop of exactly one typical day is not", v(_form(), _facts(), {"stop_room": 1.0})[0]
-       == "PASS")
-    for kw, code in (({"pattern": "no_base"}, "DQ:no-base"),
-                     ({"right_side": "wider_leg"}, "DQ:expanding"),
-                     ({"right_side": "v_shape"}, "DQ:v-shape"),
-                     ({"volume": "heavy_selling"}, "DQ:distribution"),
-                     ({"character": "wild_swings"}, "DQ:bronco")):
-        ok(f"{kw} fails with {code}", v(_form(**kw), _facts(), {})[:2] == ("FAIL", [code]))
-    ok("several disqualifiers name the first in order",
-       v(_form(pattern="no_base", volume="heavy_selling"), _facts(), {})[1] == ["DQ:no-base"])
-    for kw, code in (({"final_area": "loose"}, "CAV:loose"),
-                     ({"final_area": "not_formed"}, "CAV:pivot"),
-                     ({"pivot": "several"}, "CAV:pivot"), ({"pivot": "none"}, "CAV:pivot"),
-                     ({"volume": "mixed"}, "CAV:no-dryup"),
-                     ({"base_count": "fourth_or_later"}, "CAV:late")):
-        ok(f"{kw} is PASS- with {code}", v(_form(**kw), _facts(), {})[:2] == ("PASS-", [code]))
-    ok("a dry-up ratio of exactly 1.0 is no dry-up",
-       v(_form(), _facts(dryup_ratio=1.0), {})[1] == ["CAV:no-dryup"])
-    ok("0.99 is a dry-up", v(_form(), _facts(dryup_ratio=0.99), {})[0] == "PASS")
-    ok("a capped order size is thin", v(_form(), _facts(), {"size_capped": 1})[1] == ["CAV:thin"])
-    ok("an unknown order size adds nothing", v(_form(), _facts(), {"size_capped": None})[0]
-       == "PASS")
-    ok("caveats add up, each once",
-       v(_form(final_area="not_formed", pivot="none", volume="mixed"), _facts(dryup_ratio=1.2),
-         {"size_capped": 1})[1] == ["CAV:pivot", "CAV:no-dryup", "CAV:thin"])
-    ok("swings and character grinding change nothing",
-       v(_form(swings_match="no", character="grinding"), _facts(), {})[0] == "PASS")
-
-
-def test_reviewer_votes_and_checks():
-    """Each question takes the majority of a ticker's answers, a three-way split takes the
-    answer that weighs most against the base, and anything the user should look at is
-    listed."""
-    from src.stock_screener.hunt import reviewer as rv
-    ok("two identical answers are settled", rv.settled([_form(), _form()]))
-    ok("one differing question is not", not rv.settled([_form(), _form(pivot="several")]))
-    ok("one answer is not", not rv.settled([_form()]))
-    f, sure = rv.combine([_form(volume="mixed"), _form(volume="drying_up"),
-                          _form(volume="mixed")])
-    ok("the majority answer wins", f["volume"] == "mixed" and sure)
-    f, _ = rv.combine([_form(volume="mixed"), _form(volume="drying_up"),
-                       _form(volume="heavy_selling")])
-    ok("a three-way split takes the worst answer", f["volume"] == "heavy_selling")
-    ok("evidence comes from a vote that gave the chosen answer",
-       f["evidence"]["volume"] == "why volume")
-
-    d = rv.decide([_form()] * 3, _facts(), {})
-    ok("unanimous and sure: nothing to check", d["needs_check"] == [] and d["verdict"] == "PASS")
-    d = rv.decide([_form(), _form(), _form(right_side="v_shape")], _facts(), {})
-    ok("one dissenting FAIL is listed as a split",
-       d["verdict"] == "PASS" and d["needs_check"] == ["answers split FAIL/PASS"])
-    d = rv.decide([_form(), _form(sure=False), _form()], _facts(), {})
-    ok("one unsure answer is listed", "unsure" in d["needs_check"])
-    d = rv.decide([_form()], _facts(), {}, wanted=3)
-    ok("too few answers are listed", d["needs_check"] == ["only 1 of 3 answers"])
-    def legs(*depths):
-        return _facts(legs=[{"depth_pct": x} for x in depths])
-
-    d = rv.decide([_form()] * 3, legs(20.0, 10.0, 12.0), {})
-    ok("tightening against a measured leg 1.2x the one before is a conflict",
-       any("clearly deeper than the one before" in c for c in d["needs_check"]))
-    ok("a leg exactly 1.10x the one before is still tightening",
-       rv.conflicts(_form(), legs(20.0, 10.0, 11.0)) == [])
-    d = rv.decide([_form(right_side="wider_leg")] * 3, _facts(), {})
-    ok("a wider leg against shrinking measured legs is a conflict",
-       any("no measured leg is clearly deeper" in c for c in d["needs_check"]))
-    ok("so is a wider leg against legs that barely shrink (0.99x)",
-       rv.conflicts(_form(right_side="wider_leg"), legs(7.9, 7.8)) != [])
-    ok("a wider leg against a leg 1.2x the one before is not",
-       rv.conflicts(_form(right_side="wider_leg"), legs(10.0, 12.0)) == [])
-    d = rv.decide([_form()] * 3, _facts(dryup_ratio=1.3), {})
-    ok("drying up against a dry-up ratio over 1 is a conflict",
-       any("1.30x its average" in c for c in d["needs_check"]))
-    for fm, fc, row in ((_form(), _facts(), {}),
-                        (_form(volume="mixed", pivot="several"), _facts(), {"size_capped": 1}),
-                        (_form(right_side="v_shape"), _facts(), {}),
-                        (_form(), _facts(closed_below_200_in_base=True), {})):
-        d = rv.decide([fm, fm, dict(fm, sure=False)], fc, row)
-        ok(f"the {d['verdict']} note passes the code check",
-           pl.parse_note_codes(d["verdict"], d["notes"]) == [] and "Check: unsure" in d["notes"])
-
-
-def test_reviewer_measures_named_swings():
-    """When the reviewer says the lettered points are wrong, it names its own dates and
-    the code measures the legs from them."""
-    from src.stock_screener.hunt import reviewer as rv
-    idx = pd.bdate_range("2026-06-01", periods=30)
-    hi = np.full(30, 100.0)
-    lo = np.full(30, 99.0)
-    hi[5], lo[10], hi[15], lo[20] = 110.0, 88.0, 108.0, 99.0 - 1.0
-    df = pd.DataFrame({"High": hi, "Low": lo, "Close": lo + 0.5}, index=idx)
-    pts = [{"date": idx[4].strftime("%Y-%m-%d"), "kind": "peak"},
-           {"date": idx[11].strftime("%Y-%m-%d"), "kind": "trough"},
-           {"date": idx[15].strftime("%Y-%m-%d"), "kind": "peak"},
-           {"date": idx[20].strftime("%Y-%m-%d"), "kind": "trough"},
-           {"date": "not a date", "kind": "peak"}, {"date": "2030-01-01", "kind": "peak"}]
-    legs = rv.measure_swings(df, pts)
-    ok("a named date snaps to the extreme within two bars",
-       legs[0]["peak_date"] == idx[5].strftime("%Y-%m-%d")
-       and legs[0]["trough_date"] == idx[10].strftime("%Y-%m-%d"))
-    ok("depths come from the snapped highs and lows",
-       [lg["depth_pct"] for lg in legs] == [20.0, 9.3])
-    ok("an unreadable or outside date is dropped", len(legs) == 2)
-    form = _form(swings_match="no", swings_seen=pts[:4])
-    ok("conflicts use the re-measured legs",
-       rv.conflicts(form, _facts(legs=[{"depth_pct": 5.0}, {"depth_pct": 9.0}]), df) == [])
-
-
-def _review_folder(td: Path):
-    """A hunt folder with diagnostics and each ticker's review files, as review-charts
-    leaves it (the images are stand-ins: only the caller would read them)."""
-    import json
-    from src.stock_screener.hunt import reviewer as rv
-    b = _bundle()
-    diag = pl.diagnostics(b, pl.candidates(b))
-    for r in diag.to_dict("records"):
-        weekly, daily, facts = rv.review_paths(td, r["ticker"])
-        weekly.parent.mkdir(parents=True, exist_ok=True)
-        weekly.write_bytes(b"png")
-        daily.write_bytes(b"png")
-        facts.write_text(json.dumps(rv.fact_sheet(b.result.payloads[r["ticker"]], r)))
-    return diag
-
-
-def test_run_review():
-    """The review loop asks each ticker until it has its answers, records every answer
-    as it arrives so a rerun resumes, and writes one coded verdict per ticker."""
-    import json
-    from src.stock_screener.hunt import reviewer as rv
-    with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        diag = _review_folder(d)
-        (d / "review" / "BBB_daily.png").unlink()
-        ok("review refuses a folder missing a review chart",
-           _raises(lambda: rv.run_review(d, diag, lambda p, s: {}, log=lambda m: None)))
-
-    with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        diag = _review_folder(d)
-        bbb = rv.review_paths(d, "BBB")[2]
-        bbb.write_text(json.dumps({**json.loads(bbb.read_text()),
-                                   "closed_below_200_in_base": True}))
-        script = {"AAA": [_form(base_count="third"), _form(), _form()],
-                  "DDD": [_form(), _form()],
-                  "EEE": [None, {"pattern": "vcp"}, _form(), _form(base_count="third"),
-                          None, None]}
-        calls = []
-
-        def caller(prompt, schema):
-            t = re.search(r"(\w+)_weekly\.png", prompt).group(1)
-            n = calls.count(t)
-            calls.append(t)
-            form = script[t][n]
-            if form is None:
-                return {"form": None, "error": "boom"}
-            return {"form": form, "model": "m", "cost_usd": 0.1}
-
-        out = rv.run_review(d, diag, caller, votes=3, jobs=1, log=lambda m: None)
-        lines = (d / "review" / rv.VOTES_FILE).read_text().splitlines()
-        verdicts = pl.read_verdicts(d / "verdicts.csv")
-        ok("a name a measurement fails is not asked and FAILs with its code",
-           "BBB" not in calls and out["measured"] == ["BBB"]
-           and verdicts["BBB"]["verdict"] == "FAIL"
-           and verdicts["BBB"]["notes"].startswith("DQ:below-200;"))
-        ok("two answers that agree on every question settle a name",
-           calls.count("DDD") == 2)
-        ok("two answers that differ get a third", calls.count("AAA") == 3)
-        ok("failed calls are retried once and recorded with their error",
-           calls.count("EEE") == 6 and len(lines) == 9
-           and sum(1 for x in lines if json.loads(x)["error"]) == 2)
-        ok("a name short of an answer is listed for a check",
-           out["needs_check"]["EEE"] == ["only 2 of 3 answers"])
-        ok("a settled name is not short, and a measured contradiction is listed",
-           out["needs_check"]["DDD"] == ["drying up, but the final area trades 1.01x its average"]
-           and "AAA" not in out["needs_check"])
-        ok("the counts include the measured FAIL",
-           out["verdicts"] == {"PASS": 2, "PASS-": 1, "FAIL": 1})
-        ok("one verdict per ticker, valid and coded",
-           pl.validate_verdicts(d / "verdicts.csv", diag) == []
-           and all(pl.parse_note_codes(v["verdict"], v["notes"]) == []
-                   for v in verdicts.values()))
-        form = rv.read_labels(d / "review" / rv.FORM_FILE)
-        ok("form.csv holds the combined answers of the names asked",
-           set(form) == {"AAA", "DDD", "EEE"} and form["AAA"]["base_count"] == "first_or_second")
-
-        calls.clear()
-        out2 = rv.run_review(d, diag, caller, votes=3, jobs=2, log=lambda m: None)
-        ok("a rerun asks nothing more and writes no second verdict",
-           calls == [] and pl.validate_verdicts(d / "verdicts.csv", diag) == []
-           and out2["no_answer"] == [])
-
-    with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        diag = _review_folder(d)
-        out = rv.run_review(d, diag, lambda p, s: {"form": None, "error": "down"},
-                            votes=2, jobs=2, log=lambda m: None)
-        ok("no answers at all: no verdicts, every ticker listed",
-           sorted(out["no_answer"]) == sorted(diag["ticker"])
-           and pl.read_verdicts(d / "verdicts.csv") == {})
-
-
-def _rules_payloads(b):
-    """The bundle's payloads with the reads the rules answer from, as a scan with the
-    current detector stores them: AAA clean, DDD with an earlier wider swing, EEE with a
-    loose final area."""
-    out = {}
-    for t, p in b.result.payloads.items():
-        close = float(p["df"]["Close"].iloc[-1])
-        v = {**p["vcp"], "contraction_count": 2, "final_area": "tight", "area_bars": 6,
-             "zz_legs": [{"drawdown_pct": 9.5}, {"drawdown_pct": 4.0}],
-             "pivot_price": close * 1.05, "area_high": close * 1.04, "median_tr_pct": 2.0,
-             "recoveries": [], "swings_disagree": t == "DDD", "v_shape": None}
-        if t == "EEE":
-            v["final_area"] = "loose"
-        out[t] = {**p, "vcp": v}
-    return out
-
-
-def test_run_rules_review():
-    """The rules answer every chart's form from numbers: one answer per ticker, no call,
-    the same verdict table and codes as Claude's answers, and a rerun adds nothing."""
-    import json
-    from src.stock_screener.hunt import reviewer as rv
-    b = _bundle()
-    diag = pl.diagnostics(b, pl.candidates(b))
-    diag.loc[diag.ticker == "BBB", "stop_room"] = 0.5
-    payloads = _rules_payloads(b)
-    with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        out = rv.run_rules_review(d, diag, payloads, log=lambda m: None)
-        verdicts = pl.read_verdicts(d / "verdicts.csv")
-        ok("a name a measurement fails gets its FAIL and no answer",
-           out["measured"] == ["BBB"] and verdicts["BBB"]["verdict"] == "FAIL"
-           and verdicts["BBB"]["notes"].startswith("DQ:bronco;"))
-        ok("a loose final area is PASS- with its caveat",
-           verdicts["EEE"]["verdict"] == "PASS-"
-           and verdicts["EEE"]["notes"].startswith("CAV:loose"))
-        ok("an earlier wider swing sends the name to the user and nothing else does",
-           list(out["needs_check"]) == ["DDD"] and out["no_answer"] == [])
-        ok("one verdict per ticker, valid and coded",
-           pl.validate_verdicts(d / "verdicts.csv", diag) == []
-           and all(pl.parse_note_codes(v["verdict"], v["notes"]) == []
-                   for v in verdicts.values()))
-        lines = (d / "review" / rv.VOTES_FILE).read_text().splitlines()
-        ok("one recorded answer per asked ticker, from the rules, at no cost",
-           len(lines) == 3 and all(json.loads(x)["model"] == rv.RULES_MODEL
-                                   and json.loads(x)["cost_usd"] == 0.0 for x in lines)
-           and set(rv.read_votes(d)) == {"AAA", "DDD", "EEE"})
-        form = rv.read_labels(d / "review" / rv.FORM_FILE)
-        ok("form.csv holds the answers in the form the labels are scored against",
-           set(form) == {"AAA", "DDD", "EEE"} and form["AAA"]["base_count"] == "cant_tell")
-        ok("each answered ticker's facts are kept",
-           json.loads(rv.review_paths(d, "AAA")[2].read_text())["legs"][0]["depth_pct"] == 9.5)
-
-        before = ((d / "verdicts.csv").read_text(), (d / "review" / rv.FORM_FILE).read_text())
-        rv.run_rules_review(d, diag, payloads, log=lambda m: None)
-        ok("a rerun writes no new answer or verdict",
-           len((d / "review" / rv.VOTES_FILE).read_text().splitlines()) == 3
-           and ((d / "verdicts.csv").read_text(),
-                (d / "review" / rv.FORM_FILE).read_text()) == before)
-        ok("a candidate the scan no longer holds is refused",
-           _raises(lambda: rv.run_rules_review(d, diag, {"AAA": payloads["AAA"]},
-                                               log=lambda m: None)))
-
-
-def test_rules_hash_and_scan_read():
-    """The rules record which numbers decided them, and a scan saved before the detector
-    returned its reads is re-read from its own prices."""
-    from src.stock_screener.cockpit import vcp
-    from src.stock_screener.hunt import reviewer as rv
-    h = rv.rules_hash()
-    ok("the rules hash is stable", h == rv.rules_hash() and len(h) == 12)
-    old = vcp.AREA_RANGE_PCT
-    vcp.AREA_RANGE_PCT = 0.07
-    try:
-        ok("changing a number the rules read changes the hash", rv.rules_hash() != h)
-    finally:
-        vcp.AREA_RANGE_PCT = old
-    p = _bundle().result.payloads["AAA"]
-    ok("an old payload is re-read with the reads", "final_area" in rv.scan_read(p))
-    v = {"final_area": "tight"}
-    ok("a current payload is used as stored", rv.scan_read({**p, "vcp": v}) is v)
+# ---- the hand benchmark and the shortlist --------------------------------- #
+def test_labels_and_sample():
+    """The benchmark's labels are the user's own answers in the form's columns, and the
+    names to label are drawn from a seed. Both lived in the reviewer, with a score of the
+    reviewer's verdicts against the labels, until the rules review was removed (§6.134)."""
+    from src.stock_screener.hunt import bench as bn
     names = [f"T{i}" for i in range(10)]
-    pick = rv.label_sample(names, 4, "2026-10-18")
+    pick = bn.label_sample(names, 4, "2026-10-18")
     ok("the label sample is seeded and keeps the list's order",
-       pick == rv.label_sample(names, 4, "2026-10-18") and len(pick) == 4
+       pick == bn.label_sample(names, 4, "2026-10-18") and len(pick) == 4
        and pick == [t for t in names if t in pick])
-    ok("no sample size means every name", rv.label_sample(names, 0, "x") == names)
-
-
-def test_labels_and_score():
-    """Your own answers, in the same form, are how the reviewer is measured."""
-    from src.stock_screener.hunt import reviewer as rv
+    ok("no sample size means every name", bn.label_sample(names, 0, "x") == names)
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "labels.csv"
         path.write_text("ticker,scan_date,verdict,volume\nAAA,2026-10-16,,\nBBB,,FAIL,mixed\n")
         ok("blank answers are dropped and columns off the form are ignored",
-           rv.read_labels(path) == {"AAA": {"ticker": "AAA"},
+           bn.read_labels(path) == {"AAA": {"ticker": "AAA"},
                                     "BBB": {"ticker": "BBB", "verdict": "FAIL",
                                             "volume": "mixed"}})
         path.write_text("ticker,verdict,volume\nAAA,PASS,dry\n")
-        ok("an answer off the list is refused", _raises(lambda: rv.read_labels(path)))
+        ok("an answer off the list is refused", _raises(lambda: bn.read_labels(path)))
         path.write_text("ticker,verdict\nAAA,BUY\n")
-        ok("a bad verdict is refused", _raises(lambda: rv.read_labels(path)))
-    mine = {"A": {"verdict": "PASS", "volume": "drying_up"},
-            "B": {"verdict": "FAIL", "volume": "mixed"},
-            "C": {"verdict": "PASS-"}, "D": {"verdict": "PASS"}}
-    theirs = {"A": {"verdict": "PASS", "volume": "drying_up"},
-              "B": {"verdict": "PASS", "volume": "drying_up"},
-              "C": {"verdict": "PASS-", "volume": "mixed"}, "D": {"verdict": "FAIL"}}
-    sc = rv.score(mine, theirs)
-    ok("verdict agreement over the names both labelled",
-       sc["questions"]["verdict"] == {"n": 4, "agree_pct": 50.0})
-    ok("a question counts only names both answered",
-       sc["questions"]["volume"] == {"n": 2, "agree_pct": 50.0})
-    ok("an unanswered question has no agreement",
-       sc["questions"]["pivot"] == {"n": 0, "agree_pct": None})
-    ok("false PASS and missed PASS are named",
-       sc["verdict"]["false_pass"] == ["B"] and sc["verdict"]["missed_pass"] == ["D"])
-    ok("the confusion table counts mine -> theirs",
-       sc["verdict"]["confusion"]["FAIL"]["PASS"] == 1
-       and sc["verdict"]["confusion"]["PASS"]["PASS"] == 1)
-    ok("kappa is below the raw agreement", sc["verdict"]["kappa"] == 0.2)
-    ok("perfect agreement is kappa 1", rv.score(mine, mine)["verdict"]["kappa"] == 1.0)
-    ok("a setup is PASS or PASS-, scored with two classes",
-       sc["setup"]["mine"] == 3 and sc["setup"]["missed_setup"] == ["D"]
-       and sc["setup"]["false_setup"] == ["B"])
-    ok("two-class kappa is below zero when the misses outweigh chance",
-       sc["setup"]["kappa"] == -0.333)
-    all_fail = {t: {"verdict": "FAIL"} for t in mine}
-    ok("kappa is None when chance alone predicts every name",
-       rv.score(all_fail, all_fail)["setup"]["kappa"] is None)
+        ok("a bad verdict is refused", _raises(lambda: bn.read_labels(path)))
+        ok("a missing file is refused", _raises(lambda: bn.read_labels(Path(td) / "no.csv")))
+
+
+def test_tier_score():
+    """bench-score's numbers: how the detector's tiers split the user's verdicts (§6.134)."""
+    from src.stock_screener.cockpit import vcp
+    from src.stock_screener.hunt import bench as bn
+    cand = pd.DataFrame({"ticker": ["A1", "A2", "A3", "B1", "B2", "C1"],
+                         "tier": ["A", "A", "A", "B", "B", "C"]})
+    labels = {"A1": {"ticker": "A1", "verdict": "PASS"},
+              "A2": {"ticker": "A2", "verdict": "FAIL"},
+              "A3": {"ticker": "A3"},
+              "B1": {"ticker": "B1", "verdict": "PASS"},
+              "B2": {"ticker": "B2", "verdict": "PASS-"},
+              "C1": {"ticker": "C1", "verdict": "FAIL"}}
+    sc = bn.tier_score(labels, cand)
+    ok("every name is counted, and the labelled ones",
+       sc["names"] == 6 and sc["labelled"] == 5)
+    ok("tiers_now counts the names in each tier", sc["tiers_now"] == {"A": 3, "B": 2, "C": 1})
+    ok("verdicts are counted under each tier, blanks left out",
+       sc["verdicts_by_tier_now"] == {"A": {"PASS": 1, "FAIL": 1},
+                                      "B": {"PASS": 1, "PASS-": 1}, "C": {"FAIL": 1}})
+    ok("setups are PASS and PASS-, listed by tier",
+       sc["setups_by_tier_now"] == {"A": ["A1"], "B": ["B1", "B2"]})
+    ok("a PASS outside tier A is named", sc["pass_outside_tier_a"] == ["B1"])
+    h = bn.detector_hash()
+    ok("the detector hash is stable", h == bn.detector_hash() and len(h) == 12)
+    old = vcp.AREA_RANGE_PCT
+    vcp.AREA_RANGE_PCT = 0.07
+    try:
+        ok("changing a detector constant changes the hash", bn.detector_hash() != h)
+    finally:
+        vcp.AREA_RANGE_PCT = old
 
 
 def test_payload_from_frame_matches_scan():
@@ -1019,7 +605,6 @@ def test_bench_add_and_draw():
     """§6.113: labelled names join the benchmark with their frames; new names are drawn
     once each across weeks, blank and blind to the tier."""
     from src.stock_screener.hunt import bench as bn
-    from src.stock_screener.hunt import reviewer as rv
     b, early = _bench_bundles()
     with tempfile.TemporaryDirectory() as td:
         bench = Path(td) / "bench"
@@ -1050,7 +635,7 @@ def test_bench_add_and_draw():
             drawn, _, pools = bn.draw(bench, [b, early], 1, "s", source="test")
         finally:
             pl.payload_from_frame = real
-        first = rv.label_sample(["ZZZ", "DDD", "EEE"], 1, f"s:{bn.session(early)}")[0]
+        first = bn.label_sample(["ZZZ", "DDD", "EEE"], 1, f"s:{bn.session(early)}")[0]
         man = bn.read_manifest(bench)
         ok("the older scan draws first, with its own seed",
            list(drawn["ticker"])[0] == first and list(drawn["scan_date"])[0] == bn.session(early))
@@ -1075,8 +660,9 @@ def _cli():
 
 
 def test_bench_score_command():
-    """§6.113: bench-score re-reads every frozen frame with today's code, reviews it with
-    the rules and scores the user's answers; a folder that holds a review is not reused."""
+    """§6.113: bench-score re-reads every frozen frame with today's detector and writes
+    how its tiers split the user's verdicts; a folder that holds a score is not reused.
+    Until §6.134 it also ran the rules review on every name and scored its verdicts."""
     import json
     cli = _cli()
     if cli is None:
@@ -1095,12 +681,17 @@ def test_bench_score_command():
             rc = cli.main(["bench-score", "--date", "s1", "--bench", str(bench)])
             out = json.loads((pl.HUNT_DIR / "s1" / "bench_score.json").read_text())
             now = {r["ticker"]: r["tier"] for r in bn.rebuild(bench)[0].to_dict("records")}
-            ok("bench-score reviews every name and scores the labelled ones",
+            ok("bench-score tiers every name and counts the labelled ones",
                rc == 0 and out["names"] == 3 and out["labelled"] == 2
-               and out["verdict"]["n"] == 2 and "kappa" in out["setup"])
+               and sum(out["tiers_now"].values()) == 3)
             ok("setups are listed under the tier the detector gives them now",
                out["setups_by_tier_now"] == {now["AAA"]: ["AAA"]})
-            ok("a folder that holds a review is not reused",
+            ok("the score records the detector's hash and the benchmark it read",
+               out["detector"] == bn.detector_hash() and out["bench"] == str(bench))
+            ok("no review is run: the folder holds the score and the diagnostics only",
+               sorted(p.name for p in (pl.HUNT_DIR / "s1").iterdir())
+               == ["bench_score.json", "diagnostics.csv"])
+            ok("a folder that holds a score is not reused",
                cli.main(["bench-score", "--date", "s1", "--bench", str(bench)]) == 2)
         finally:
             pl.HUNT_DIR, pl._watchlist_tickers = saved
@@ -1186,52 +777,374 @@ def test_bench_merge_command():
            rc == 0 and bn.read_bench_labels(bench)["BBB"] == {"ticker": "BBB", "verdict": "PASS"})
 
 
-def test_review_images():
-    """The review charts need matplotlib, which the Pi image doesn't carry: this test
-    runs where the hunt runs."""
+def _sl_diag(rows: list) -> pd.DataFrame:
+    """A hand-built diagnostics frame: each row ``(ticker, vs_pivot_pct, rs)`` plus any
+    overrides in a fourth dict."""
+    out = []
+    for r in rows:
+        t, vs, rs = r[:3]
+        out.append({"ticker": t, "vs_pivot_pct": vs, "rs": rs, "pivot": 100.0, "n_legs": 3,
+                    "earnings_in": 60, **(r[3] if len(r) > 3 else {})})
+    return pd.DataFrame(out)
+
+
+def test_shortlist_reasons():
+    """Plan 2026-11-30 §3.6: each reason a name is left out, at its boundaries."""
+    import datetime as dt
+    from src.stock_screener.hunt import shortlist as sh
+    today = dt.date(2026, 10, 23)
+    diag = _sl_diag([
+        ("AT5", 5.0, 80), ("OVER5", 5.01, 80), ("ATM5", -5.0, 80), ("UNDER5", -5.01, 80),
+        ("NOPIV", None, 80), ("E21", 1.0, 80, {"earnings_in": 21}),
+        ("E22", 1.0, 80, {"earnings_in": 22}), ("B200", 6.0, 80),
+        ("SEEN", 0.5, 80, {"pivot": 100.5}), ("DRIFT", 0.5, 80, {"pivot": 100.51}),
+        ("LEGS", 0.5, 80, {"n_legs": 4}), ("OLDNO", 0.5, 80), ("FRESHNO", 0.5, 80),
+        ("YES", 0.5, 80)])
+
+    def no(t, days, pivot=100.0, legs=3, decision="no"):
+        when = (today - dt.timedelta(days=days)).isoformat()
+        return {"ticker": t, "hunt_date": when, "decision": decision, "pivot": pivot,
+                "n_legs": legs, "decided_at": when}
+    decisions = pd.DataFrame([no("SEEN", 7), no("DRIFT", 7), no("LEGS", 7),
+                              no("OLDNO", 7 * sh.NO_EXPIRY_WEEKS), no("FRESHNO", 55),
+                              no("YES", 7, decision="yes")], columns=sh.DECISION_COLUMNS)
+    sl = sh.shortlist(diag, {"B200": True, "AT5": False}, decisions, today=today)
+    why = dict(zip(sl["ticker"], sl["reason"]))
+    ok("exactly +5% is in the buy zone, just over is past",
+       why["AT5"] == "" and why["OVER5"] == "past")
+    ok("exactly -5% is close enough, just under or no pivot is below",
+       why["ATM5"] == "" and why["UNDER5"] == "below" and why["NOPIV"] == "below")
+    ok("earnings in 21 days is left out, in 22 days is not",
+       why["E21"] == "earnings" and why["E22"] == "")
+    ok("§6.130: below-200 hides a name, before past", why["B200"] == "measured")
+    ok("a No on a pivot 0.5% away hides the name; 0.51% or a new leg count does not",
+       why["SEEN"] == "seen" and why["DRIFT"] == "" and why["LEGS"] == "")
+    ok("a No expires after NO_EXPIRY_WEEKS; a Yes never hides",
+       why["OLDNO"] == "" and why["FRESHNO"] == "seen" and why["YES"] == "")
+    ok("shown names come first, ranked by distance to the pivot",
+       list(sl["shown"])[:int(sl["shown"].sum())] == [1] * int(sl["shown"].sum())
+       and sl[sl["shown"] == 1]["rank"].tolist() == list(range(1, int(sl["shown"].sum()) + 1))
+       and set(sl.columns) == set(sh.SHORTLIST_COLUMNS))
+
+
+def test_shortlist_cap():
+    """§6.130: with no limit every eligible name is shown, ranked by distance to the pivot
+    and then RS; with a limit set, the rest are ``cap``."""
+    from src.stock_screener.hunt import shortlist as sh
+    rows = [(f"N{i:02d}", round(i * 0.1, 1), 80) for i in range(24)]
+    rows += [("TLO", 2.4, 80), ("THI", -2.4, 90)]
+    rows += [(f"F{i}", 3.0 + i * 0.1, 99) for i in range(4)]
+    sl = sh.shortlist(_sl_diag(rows))
+    rank = dict(zip(sl["ticker"], sl["rank"]))
+    ok("no limit: all 30 eligible names are shown",
+       sh.WEEKLY_CAP is None and int(sl["shown"].sum()) == 30)
+    ok("a tie on distance goes to the higher RS", rank["THI"] == 25 and rank["TLO"] == 26)
+    saved = sh.WEEKLY_CAP
+    sh.WEEKLY_CAP = 25
     try:
-        from src.stock_screener.hunt import charts
-    except ImportError:
-        print("  SKIP  review images (no matplotlib)")
-        return
+        why = dict(zip(*[sh.shortlist(_sl_diag(rows))[c] for c in ("ticker", "reason")]))
+    finally:
+        sh.WEEKLY_CAP = saved
+    ok("with a limit of 25, 30 eligible names give 5 cap and the tie stays with RS",
+       list(why.values()).count("cap") == 5 and why["THI"] == "" and why["TLO"] == "cap")
+
+
+def test_area_drift():
+    """Plan 2026-11-30 §3.6: the final area's drift flag on flat, sliding and unformed
+    areas; the area ends before the breakout bar."""
+    from src.stock_screener.hunt import shortlist as sh
+    idx = pd.bdate_range("2026-10-01", periods=8)
+
+    def frame(closes):
+        c = pd.Series(closes, index=idx[:len(closes)], dtype=float)
+        return pd.DataFrame({"High": c + 0.5, "Low": c - 0.5, "Close": c})
+    flat = frame([100, 100, 100, 101, 100, 101, 100, 100.5])
+    slide = frame([106, 106, 106, 105, 104, 103, 102, 100])
+    jump = frame([106, 105, 104, 103, 102, 100, 112])
+    area = {"final_area": "tight", "area_bars": 5}
+    ok("a flat area is pausing", sh.area_drift(flat, area) == "pausing")
+    ok("a sliding area is drifting", sh.area_drift(slide, area) == "drifting")
+    ok("no area is not formed",
+       sh.area_drift(slide, {"final_area": "not_formed"}) == "not_formed"
+       and sh.area_drift(slide, None) == "not_formed")
+    ok("the area ends before the breakout bar",
+       sh.area_drift(jump, {**area, "breakout_bar_date": idx[6]}) == "drifting"
+       and sh.area_drift(jump, area) == "pausing")
+
+
+def test_shortlist_labels_and_score():
+    """Plan 2026-11-30 §3.6: the benchmark join leaves out hand picks and other scans;
+    the score gives Yes rates, misses and coverage."""
+    from src.stock_screener.hunt import shortlist as sh
+    sl = pd.DataFrame({"ticker": ["A", "B", "C", "D", "E", "F", "G"],
+                       "shown": [1, 1, 1, 0, 0, 0, 0],
+                       "reason": ["", "", "", "cap", "measured", "past", "below"]})
+    man = pd.DataFrame({"ticker": ["A", "B", "C", "D", "E", "F", "G"],
+                        "scan_date": ["d1"] * 6 + ["d0"],
+                        "source": ["bench-draw x", "hand-pick likely PASS"] + ["bench-draw x"] * 5})
+    labels = {t: {"verdict": v} for t, v in
+              zip("ABCDEFG", ["PASS", "PASS", "FAIL", "PASS", "PASS-", "PASS", "PASS"])}
+    j = sh.join_labels(sl, man, labels, "d1")
+    ok("a hand pick and a name from another scan stay unlabelled",
+       j["label"].tolist() == ["PASS", "", "FAIL", "PASS", "PASS-", "PASS", ""]
+       and j["pick"].tolist() == [0, 1, 0, 0, 0, 0, 0])
+    w = sh.score_week(j, ("PASS", "PASS-"))
+    ok("Yes rates among shown and left-out labelled names",
+       w["labelled_shown"] == 2 and w["yes_rate_shown"] == 50.0
+       and w["labelled_out"] == 3 and w["yes_rate_out"] == 100.0)
+    ok("every left-out Yes is a miss; only cap is real",
+       [(m["ticker"], m["reason"], m["real"]) for m in w["misses"]]
+       == [("D", "cap", True), ("E", "measured", False), ("F", "past", False)])
+    ok("groups under 15 labels are flagged", w["low_coverage"] == ["shown", "out"])
+    def wk(rows):
+        return pd.DataFrame(rows, columns=["ticker", "shown", "reason", "label"])
+    weeks = {"d1": wk([("SH", 0, "below", "PASS"), ("LO", 0, "earnings", "PASS-"),
+                       ("LE", 0, "below", "PASS"), ("ST", 0, "below", "PASS-"),
+                       ("PA", 0, "past", "PASS"), ("FA", 0, "below", "FAIL")]),
+             "d2": wk([("SH", 0, "below", ""), ("LO", 0, "past", ""), ("ST", 0, "below", ""),
+                       ("PA", 0, "past", "")]),
+             "d3": wk([("SH", 1, "", ""), ("LO", 1, "", ""), ("ST", 0, "earnings", "")])}
+    got = {f["ticker"]: (f["status"], f["at"]) for f in sh.follow_hidden(weeks, ("PASS", "PASS-"))}
+    ok("a hidden setup is shown later, lost to past first, left, or still hidden",
+       got == {"SH": ("shown", "d3"), "LO": ("lost", "d2"), "LE": ("left", "d2"),
+               "ST": ("still_hidden", None)})
+    f = sh.follow_hidden(weeks, ("PASS", "PASS-"))
+    pm = sh.pass_marks({"d1": {**w, "names": 7}}, f)
+    ok("pass marks: fewer shown than names, and at most a quarter lost",
+       pm["load_ok"] and pm["lost_share"] == 0.25 and pm["lost_ok"] and pm["result"] == "pass"
+       and not sh.pass_marks({"d1": {**w, "names": 3}}, f)["load_ok"]
+       and sh.pass_marks({"d1": {**w, "names": 7}}, [])["result"] == "fail")
+    sl2 = pd.DataFrame({"ticker": ["A", "B"], "shown": [1, 1], "reason": ["", ""],
+                        "pivot": [10.0, 20.0], "n_legs": [2, 3], "label": ["PASS-", "FAIL"]})
+    ok("the carry-over replay turns shown non-Yes names into a No",
+       sh.carry_decisions(sl2, ("PASS", "PASS-"), "d1")[["ticker", "decision", "pivot"]]
+       .to_dict("records") == [{"ticker": "B", "decision": "no", "pivot": 20.0}])
+
+
+def test_shortlist_score_command():
+    """Plan 2026-11-30 §3.2: shortlist-score reads replay folders and writes the score."""
     import json
-    from src.stock_screener.hunt import reviewer as rv
+    cli = _cli()
+    if cli is None:
+        return
+    saved = pl.HUNT_DIR
+    with tempfile.TemporaryDirectory() as td:
+        pl.HUNT_DIR = Path(td) / "hunt"
+        try:
+            dirs = []
+            for name, shown, reason, labels in (
+                    ("replay-2026-10-09", [1, 0], ["", "below"], ["PASS", "PASS"]),
+                    ("replay-x-2026-10-16", [1, 1], ["", ""], ["PASS-", ""])):
+                d = Path(td) / name
+                d.mkdir()
+                pd.DataFrame({"ticker": ["A", "B"], "shown": shown, "reason": reason,
+                              "label": labels}).to_csv(d / "shortlist.csv", index=False)
+                dirs += ["--dir", str(d)]
+            rc = cli.main(["shortlist-score", "--date", "sc", *dirs])
+            out = json.loads((pl.HUNT_DIR / "sc" / "shortlist_score.json").read_text())
+            ok("shortlist-score scores each week, follows hidden setups and pools the rates",
+               rc == 0 and set(out["weeks"]) == {"2026-10-09", "2026-10-16"}
+               and out["weeks"]["2026-10-16"]["labelled_out"] == 0
+               and [(f["ticker"], f["status"]) for f in out["followed"]] == [("B", "shown")]
+               and out["pass_marks"]["yes_rate_shown"] == 100.0
+               and out["pass_marks"]["yes_rate_out"] == 100.0
+               and not out["pass_marks"]["load_ok"]
+               and out["pass_marks"]["result"] == "fail")
+        finally:
+            pl.HUNT_DIR = saved
+
+
+def test_read_decisions_and_areas():
+    """Plan 2026-11-30 §4: the Triage tab's decisions and the Pi's pulled copy read as one
+    table, the latest answer per ticker and hunt winning; scan payloads give each name's
+    final area and drift."""
+    from src.stock_screener.hunt import shortlist as sh
+    cols = ",".join(sh.DECISION_COLUMNS)
+    with tempfile.TemporaryDirectory() as td:
+        a, b = Path(td) / "decisions.csv", Path(td) / "decisions.pi.csv"
+        a.write_text(f"{cols}\nAAA,2026-10-09,no,10,3,2026-10-10T01:00:00\n"
+                     f"BBB,2026-10-09,maybe,10,3,2026-10-10T01:00:00\n", encoding="utf-8")
+        b.write_text(f"{cols}\nAAA,2026-10-09,yes,10,3,2026-10-11T01:00:00\n"
+                     f"CCC,2026-10-09,watch,20,2,2026-10-10T01:00:00\n", encoding="utf-8")
+        d = sh.read_decisions([a, b, Path(td) / "missing.csv"])
+        got = dict(zip(d["ticker"], d["decision"]))
+        ok("the latest answer wins, an unknown answer and a missing file are skipped",
+           got == {"AAA": "yes", "CCC": "watch"} and list(d.columns) == sh.DECISION_COLUMNS)
+        ok("no files read as no decisions", sh.read_decisions([]).empty)
+    b2 = _bundle()
+    pay = b2.result.payloads
+    pay["AAA"]["vcp"]["final_area"] = "tight"
+    areas = sh.areas_from(pay, ["AAA", "NOPE"])
+    ok("a payload gives its final area and drift; a ticker with none is left out",
+       set(areas) == {"AAA"} and areas["AAA"][0] == "tight"
+       and areas["AAA"][1] in ("pausing", "drifting", "not_formed"))
+
+
+def test_below_200_from():
+    """§6.130: a close under the 200-day average inside the base is the shortlist's one
+    measured cut. Until 2026-12-04 the rules review computed it and the shortlist read it
+    from the verdict notes; the rule is the same: the base starts at its earliest
+    pullback's peak, and a base with no 200-day average yet is not below."""
+    from src.stock_screener.hunt import shortlist as sh
+    idx = pd.bdate_range("2025-01-01", periods=300)
+
+    def pay(closes, peak_at):
+        df = pd.DataFrame({"Close": closes}, index=idx[:len(closes)])
+        later = min(peak_at + 10, len(df) - 1)
+        return {"df": df, "vcp": {"contractions": [{"peak_date": df.index[later]},
+                                                   {"peak_date": df.index[peak_at]}]}}
+    up = [100 + 0.2 * i for i in range(300)]
+    dip = up[:270] + [100.0] * 5 + up[275:]           # five closes far under the average
+    pays = {"UP": pay(up, 250), "DIP": pay(dip, 250), "OLDDIP": pay(dip, 280),
+            "YOUNG": pay(up[:150], 100),
+            "NOLEGS": {"df": pay(dip, 250)["df"], "vcp": {"contractions": []}}}
+    got = sh.below_200_from(pays, [*pays, "MISSING"])
+    ok("only a close under the 200-day on or after the base's first peak counts",
+       got == {"DIP": True})
+
+
+def test_shortlist_command():
+    """Plan 2026-11-30 §4: `hunt shortlist` writes the week's shortlist.csv, a No on an
+    unchanged base hides that name next week, and `news` reads the shown names."""
+    import contextlib
+    import io
+    import json
+    cli = _cli()
+    if cli is None:
+        return
+    from src.stock_screener.hunt import news as nw
+    from src.stock_screener.hunt import shortlist as sh
+    b = _bundle()
+    saved = pl.HUNT_DIR, pl.load_scan, nw.fetch_news, nw.write_news
+    asked = []
+    with tempfile.TemporaryDirectory() as td:
+        pl.HUNT_DIR = Path(td) / "hunt"
+        pl.load_scan = lambda *a, **k: b
+        nw.fetch_news = lambda tickers, limit=12: (
+            asked.extend(tickers) or {t: {"headlines": [], "errors": []} for t in tickers})
+        nw.write_news = lambda d, news: list(news)
+        try:
+            d = pl.hunt_dir("2026-08-23")
+            pl.diagnostics(b, pl.candidates(b)).to_csv(d / "diagnostics.csv", index=False)
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                rc = cli.main(["shortlist", "--date", "2026-08-23"])
+            ok("shortlist runs with no verdicts.csv", rc == 0)
+            ok("its summary names the volume-confirmed shown names",
+               json.loads(printed.getvalue())["volume_confirmed"] == ["DDD"])
+            sl = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
+            first = sl[sl["shown"] == 1].iloc[0]
+            ok("every name has a row", len(sl) == 4 and int(sl["shown"].sum()) >= 1)
+            (pl.HUNT_DIR / sh.DECISIONS_CSV).write_text(
+                ",".join(sh.DECISION_COLUMNS) + "\n"
+                f"{first['ticker']},2026-08-16,no,{first['pivot']},{first['n_legs']},"
+                "2026-08-16T20:00:00\n", encoding="utf-8")
+            cli.main(["shortlist", "--date", "2026-08-23"])
+            sl2 = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
+            why = dict(zip(sl2["ticker"], sl2["reason"]))
+            ok("last week's No on the same base hides the name", why[first["ticker"]] == "seen")
+            cli.main(["news", "--date", "2026-08-23"])
+            ok("news reads the shown names", sorted(asked) ==
+               sorted(sl2.loc[sl2["shown"] == 1, "ticker"]))
+        finally:
+            pl.HUNT_DIR, pl.load_scan, nw.fetch_news, nw.write_news = saved
+
+
+def test_report_shortlist():
+    """Plan 2026-11-30 §4: the report counts what the shortlist hid and lists the shown
+    names, with the user's Yes names once their decisions are pulled."""
+    from src.stock_screener.hunt import shortlist as sh
+    from src.stock_screener.hunt.report import build_report
     b = _bundle()
     diag = pl.diagnostics(b, pl.candidates(b))
     with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        got = charts.render_review_images(b, diag.head(2), d)
-        weekly, daily, facts = rv.review_paths(d, got[0])
-        ok("each ticker gets a weekly and a daily PNG and its facts",
-           got == ["AAA", "BBB"] and weekly.read_bytes()[:4] == b"\x89PNG"
-           and daily.read_bytes()[:4] == b"\x89PNG"
-           and json.loads(facts.read_text())["swings"][0]["label"] == "A")
+        d = Path(td) / "2026-08-23"
+        sl = _hunt_folder(d, diag)
+        html = build_report(d).read_text(encoding="utf-8")
+        ok("no decisions yet: no Yes names, and the hidden names are counted by reason",
+           "Your Yes names: <b>none yet</b>" in html and "Hidden: earnings soon 1." in html)
+        t = sl.loc[sl["shown"] == 1, "ticker"].iloc[0]
+        (Path(td) / sh.DECISIONS_CSV).write_text(
+            ",".join(sh.DECISION_COLUMNS) + f"\n{t},2026-08-23,yes,1,2,2026-08-24T10:00:00\n",
+            encoding="utf-8")
+        html = build_report(d).read_text(encoding="utf-8")
+        ok("the Shortlist section lists the shown names and the user's Yes names",
+           "Shortlist <span" in html and f"Your Yes names: <b>{t}</b>" in html
+           and f"({int(sl['shown'].sum())} of {len(sl)})" in html)
+
+
+def test_charts_and_report_commands():
+    """`hunt charts` draws the shortlist's shown names in rank order and removes the sheets
+    of an earlier run, and `hunt report` builds the page and its docs copy from them. Until
+    the rules review was removed (§6.134) the sheets held every Tier A name. Both refuse a
+    folder with no shortlist.csv. Drawing needs matplotlib, which the Pi image doesn't
+    carry: this test runs where the hunt runs."""
+    import json
+    cli = _cli()
+    if cli is None:
+        return
+    from src.stock_screener.hunt import report as rp
+    b = _bundle()
+    saved = pl.HUNT_DIR, pl.load_scan, rp.DOCS_DIR, pl._watchlist_tickers
+    with tempfile.TemporaryDirectory() as td:
+        pl.HUNT_DIR = Path(td) / "hunt"
+        pl.load_scan = lambda *a, **k: b
+        rp.DOCS_DIR = Path(td) / "docs"
+        pl._watchlist_tickers = lambda: []
+        try:
+            d = pl.hunt_dir("2026-08-23")
+            diag = pl.diagnostics(b, pl.candidates(b))
+            diag.to_csv(d / "diagnostics.csv", index=False)
+            (d / "meta.json").write_text(json.dumps(_META))
+            ok("charts, news and report refuse a folder with no shortlist",
+               all(cli.main([cmd, "--date", "2026-08-23"]) == 2
+                   for cmd in ("charts", "news", "report"))
+               and not (d / "report.html").exists())
+            sl = _hunt_folder(d, diag)
+            want = list(sl[sl["shown"] == 1].sort_values("rank")["ticker"])
+            charts = d / "charts"
+            charts.mkdir(exist_ok=True)
+            (charts / "sheet_009.png").write_bytes(b"left by an earlier run")
+            ok("charts runs", cli.main(["charts", "--per-fig", "2", "--date", "2026-08-23"]) == 0)
+            index = json.loads((charts / "sheets.json").read_text(encoding="utf-8"))
+            ok("the sheets hold the shown names in shortlist order, two to a sheet",
+               list(index.values()) == [want[:2], want[2:]] and "EEE" not in want)
+            ok("each sheet is a PNG and the earlier run's sheet is gone",
+               sorted(p.name for p in charts.glob("sheet_*.png")) == sorted(index)
+               and all((charts / n).read_bytes()[:4] == b"\x89PNG" for n in index))
+            ok("report runs", cli.main(["report", "--date", "2026-08-23"]) == 0)
+            html = (d / "report.html").read_text(encoding="utf-8")
+            docs = rp.DOCS_DIR / "2026-08-23"
+            ok("the report shows both sheets and is mirrored with them",
+               html.count('class="sheet"') == 2
+               and (docs / "report.html").read_text(encoding="utf-8") == html
+               and sorted(p.name for p in (docs / "charts").iterdir()) == sorted(index))
+        finally:
+            pl.HUNT_DIR, pl.load_scan, rp.DOCS_DIR, pl._watchlist_tickers = saved
 
 
 if __name__ == "__main__":
     test_rs_floor_and_tier()
     test_bucket_boundaries()
-    test_diagnostics_and_gates()
-    test_verdict_bookkeeping()
-    test_append_batch()
+    test_diagnostics_and_volume_confirmation()
     test_equity_and_full_position()
-    test_note_codes()
-    test_compare_verdicts()
-    test_reviewer_form_and_schema()
-    test_reviewer_facts_hide_the_gates()
-    test_verdict_table()
-    test_reviewer_votes_and_checks()
-    test_reviewer_measures_named_swings()
-    test_run_review()
-    test_run_rules_review()
-    test_rules_hash_and_scan_read()
-    test_labels_and_score()
+    test_labels_and_sample()
+    test_tier_score()
     test_payload_from_frame_matches_scan()
     test_bench_add_and_draw()
     test_bench_score_command()
     test_bench_merge_answers()
     test_bench_merge_command()
-    test_review_images()
+    test_shortlist_reasons()
+    test_shortlist_cap()
+    test_area_drift()
+    test_shortlist_labels_and_score()
+    test_shortlist_score_command()
+    test_read_decisions_and_areas()
+    test_below_200_from()
+    test_shortlist_command()
+    test_report_shortlist()
+    test_charts_and_report_commands()
     test_report_builds()
     test_narrative_markdown()
     test_report_mirror()

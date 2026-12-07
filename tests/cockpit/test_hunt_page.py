@@ -1,7 +1,8 @@
 """Weekend Hunt page and its hunt_view module.
 
-The page reads a hunt folder the hunt PC pushed, cycles the PASS names, and adds one to
-the watchlist. These tests build such a folder from tests/test_hunt.py's synthetic bundle.
+The page reads a hunt folder the hunt PC pushed, steps through its shortlist for the
+user's Yes, Watch or No, and adds a name to the watchlist. These tests build such a folder
+from tests/test_hunt.py's synthetic bundle.
 Nothing reaches the hunt PC: a request is a file the PC's poller reads over ssh.
 """
 from __future__ import annotations
@@ -14,9 +15,10 @@ from unittest.mock import patch
 from tests.cockpit._common import *  # noqa: F401,F403
 from tests.cockpit._common import ROOT, _rendered_text
 
-from src.stock_screener.cockpit import cache, hunt_view  # noqa: E402
+from src.stock_screener.cockpit import cache, hunt_view, triage_view  # noqa: E402
 from src.stock_screener.cockpit.export import load_watchlist  # noqa: E402
 from src.stock_screener.hunt import pipeline as pl  # noqa: E402
+from src.stock_screener.hunt import shortlist as sh  # noqa: E402
 
 from test_hunt import _bundle, _payload  # noqa: E402  (tests/ is on sys.path)
 
@@ -26,7 +28,9 @@ HUNT_DATE = "2026-08-23"
 
 class _HuntDir:
     """A temp ``data/cockpit/hunt`` with one dated folder, and the patches a page needs:
-    HUNT_DIR, the hunt's watchlist read, the app's watchlist path and triggers dir."""
+    HUNT_DIR, the hunt's watchlist read, the app's watchlist path and triggers dir.
+    ``shown`` is the shortlist's shown tickers in rank order: AAA, BBB, DDD (EEE is hidden
+    for earnings)."""
 
     def __enter__(self):
         self._td = tempfile.TemporaryDirectory()
@@ -44,9 +48,9 @@ class _HuntDir:
         b = _bundle()
         diag = pl.diagnostics(b, pl.candidates(b))
         diag.to_csv(self.path / "diagnostics.csv", index=False)
-        pl.append_verdicts(self.path / "verdicts.csv",
-                           [{"ticker": t, "verdict": "PASS", "notes": f"{t} tight"}
-                            for t in ("AAA", "BBB", "DDD", "EEE")])
+        sl = sh.shortlist(diag)
+        sl.to_csv(self.path / "shortlist.csv", index=False)
+        self.shown = list(sl.loc[sl["shown"] == 1, "ticker"])
         (self.path / "meta.json").write_text(json.dumps(
             {"scan_time": "2026-08-23 15:50", "regime": {"regime": "RISK-ON"},
              "n_scanned": 6, "n_passed_template": 6, "n_tier_a": 5, "n_eligible": 4,
@@ -90,28 +94,25 @@ def test_hunt_dirs_skips_logs_and_incomplete():
     assert hunt_view.hunt_dirs(Path("/nowhere/at/all")) == []
 
 
-def test_ordered_picks_bucket_order_and_blocked_last():
-    """Every PASS name, buckets in entry order, earnings-blocked names last and flagged."""
+def test_sheet_and_entry_numbers():
+    """A name's chart sheet, its quarter of the sheet, and its Step-4 numbers. These were
+    asserted with the order of the PASS names until the rules review was removed (§6.134)."""
     with _HuntDir() as h:
         state, why = hunt_view.load_state_safe(h.path)
         assert state is not None, why
-        picks = hunt_view.ordered_picks(state)
-        assert [p.ticker for p in picks] == ["AAA", "DDD", "BBB", "EEE"], [p.ticker for p in picks]
-        assert [p.bucket for p in picks] == ["buy_zone", "buy_zone", "approaching",
-                                             "earnings_blocked"]
-        assert picks[-1].blocked and picks[-1].earnings_in == 21
-        assert picks[0].notes == "AAA tight" and not picks[0].blocked
         sheet = hunt_view.sheet_for(h.path, state, "DDD")
         assert sheet is not None and sheet[1:] == (1, 1, 2)
-        assert hunt_view.panel_name(2) == "bottom-left" and hunt_view.panel_name(None)
+        assert hunt_view.sheet_for(h.path, state, "QQQ") is None
         # The page shows only the name's quarter of the 2×2 sheet.
         import io
         from PIL import Image
         crop = hunt_view.sheet_panel(sheet[0], 2)
         assert crop is not None and Image.open(io.BytesIO(crop)).size == (4, 4)
         assert hunt_view.sheet_panel(sheet[0], None) is None
+        assert hunt_view.sheet_panel(sheet[0], 4) is None
         assert hunt_view.sheet_panel(h.path / "missing.png", 0) is None
-        nums = hunt_view.entry_numbers(picks[0].row)
+        row = next(r for r in state.diag_rows if r["ticker"] == "AAA")
+        nums = hunt_view.entry_numbers(row)
         assert nums["pivot"] == 100.0 and abs(nums["zone_hi"] - 105.0) < 1e-9
         assert nums["stop"] == 97.0 and nums["earnings_in"] == 60
         assert hunt_view.load_state_safe(h.root / "missing")[0] is None
@@ -161,19 +162,22 @@ def test_request_and_progress():
 
 
 def test_add_to_watchlist_writes_hunt_pivot():
+    """The entry freezes the hunt's pivot. Its note names the hunt and the user's own
+    call when there is one; it carried the rules review's verdict and notes until §6.134."""
     with _HuntDir() as h:
-        merged, added = hunt_view.add_to_watchlist(None, "AAA", 100.0, HUNT_DATE, "PASS", "tight")
+        merged, added = hunt_view.add_to_watchlist(None, "AAA", 100.0, HUNT_DATE, "Yes")
         assert added and [e["ticker"] for e in merged] == ["AAA"]
         disk = load_watchlist(cache.WATCHLIST_JSON)
         assert disk[0]["judged_pivot"] == 100.0 and disk[0]["pivot_source"] == "judged"
-        assert "weekend hunt 2026-08-23: PASS" in disk[0]["note"] and "tight" in disk[0]["note"]
-        merged2, added2 = hunt_view.add_to_watchlist(None, "AAA", 101.0, HUNT_DATE, "PASS")
+        assert disk[0]["note"] == "weekend hunt 2026-08-23: your Yes", disk[0]["note"]
+        merged2, added2 = hunt_view.add_to_watchlist(None, "AAA", 101.0, HUNT_DATE)
         assert not added2 and load_watchlist(cache.WATCHLIST_JSON)[0]["judged_pivot"] == 100.0
         # A session copy stays authoritative and gains the entry
         session = [{"ticker": "ZZZ", "judged_pivot": None}]
-        merged3, added3 = hunt_view.add_to_watchlist(session, "BBB", 50.0, HUNT_DATE, "PASS")
+        merged3, added3 = hunt_view.add_to_watchlist(session, "BBB", 50.0, HUNT_DATE)
         assert added3 and [e["ticker"] for e in merged3] == ["ZZZ", "BBB"]
         assert [e["ticker"] for e in load_watchlist(cache.WATCHLIST_JSON)] == ["ZZZ", "BBB"]
+        assert merged3[1]["note"] == "weekend hunt 2026-08-23", "no call, no call in the note"
         assert session == [{"ticker": "ZZZ", "judged_pivot": None}], "the caller's list is not mutated"
 
 
@@ -210,33 +214,37 @@ def test_hunt_page_empty_state():
 
 
 def test_hunt_page_renders_and_steps():
-    """The click-through: bucket order, wrap-around, the blocked name's warning, the hunt
-    sheet when the name is not in the latest scan, and the catalyst section."""
-    with _HuntDir():
+    """The click-through on the Triage tab: rank order, wrap-around, the hunt's sheet when
+    the name is not in the latest scan, and the boxes under the chart. There is no Review
+    tab: it showed the rules review's PASS names until §6.134."""
+    with _HuntDir() as h:
+        assert h.shown == ["AAA", "BBB", "DDD"], h.shown
         at = _apptest()
         if at is None:
             return
         at.run()
         assert not at.exception, at.exception
+        assert [t.label for t in at.tabs] == ["Triage", "Narrative", "Report"]
         text = _rendered_text(at)
-        assert "1 of 4 · buy zone · **AAA**" in text, text[:600]
+        assert "1 of 3 · **AAA**" in text, text[:600]
+        assert "3 of 4 names shown" in text and "earnings soon 1" in text
         assert "contract" in text and "A two-billion award." in text and "Acme wins" in text
         assert "Yahoo Finance news" in text and "SEC filings (8-K)" in text
         assert "The hunt's numbers" in text, "the from-row Step-2 panel"
         assert "**Pivot** 100.00" in text and "**stop** 97.00" in text
-        at.button(key="hunt_next").click().run()
-        assert "2 of 4 · buy zone · **DDD**" in _rendered_text(at)
+        assert at.get("imgs") and not at.get("plotly_chart"), "the hunt's sheet panel"
+        assert "Not in the latest scan" in text
+        at.button(key="tri_next").click().run()
+        assert "2 of 3 · **BBB**" in _rendered_text(at)
         assert "Not read for this hunt" in _rendered_text(at)
-        for _ in range(2):
-            at.button(key="hunt_next").click().run()
-        text = _rendered_text(at)
-        assert "4 of 4 · earnings-blocked · **EEE**" in text
-        assert "Earnings in 21d" in text, "blocked warning"
-        at.button(key="hunt_next").click().run()
-        assert "1 of 4 · buy zone · **AAA**" in _rendered_text(at), "Next wraps"
-        at.button(key="hunt_prev").click().run()
-        assert "4 of 4 · earnings-blocked" in _rendered_text(at), "Prev wraps"
+        at.button(key="tri_next").click().run()
+        assert "3 of 3 · **DDD**" in _rendered_text(at)
+        at.button(key="tri_next").click().run()
+        assert "1 of 3 · **AAA**" in _rendered_text(at), "Next wraps"
+        at.button(key="tri_prev").click().run()
+        assert "3 of 3 · **DDD**" in _rendered_text(at), "Prev wraps"
         assert "Thin **breadth**." in _rendered_text(at), "narrative tab rendered"
+        assert triage_view.load_decisions().empty, "stepping answers nothing"
 
 
 def test_hunt_levels_and_drift():
@@ -260,9 +268,9 @@ def test_hunt_levels_and_drift():
 
 
 def test_hunt_page_chart_path_when_scanned():
-    """A name in the latest scan gets the shared Step-2 panel. The chart is the hunt's
-    sheet panel (user request, 2026-10-19); the interactive chart only stands in when the
-    hunt left no sheet for the name."""
+    """A name in the latest scan gets the scan's chart with the hunt's levels and the
+    shared Step-2 panel; a pivot the scan has since moved is flagged under the chart
+    (§6.105(c)). A name the scan no longer holds falls back to the hunt's sheet."""
     with _HuntDir() as h:
         payload = _payload(100.0, 102.0)
         payload["fundamentals"].update({"revenue_qoq": 5.0, "eps_qoq": 7.0,
@@ -275,40 +283,58 @@ def test_hunt_page_chart_path_when_scanned():
             assert not at.exception, at.exception
             text = _rendered_text(at)
             assert "+25.0%" in text and "+5.0%" in text, text[:800]
-            assert at.get("imgs") and not at.get("plotly_chart"), "the hunt's sheet panel"
-            assert "review sheet 1 of 1 (top-left)" in text
+            assert "The hunt's numbers" not in text, "the shared Step-2 panel"
+            assert at.get("plotly_chart") and not at.get("imgs"), "the scan's chart"
+            assert "Since the hunt" not in text, "the pivot has not moved"
         moved = _payload(110.0, 102.0)
         with patch.object(hunt_view, "latest_payloads", return_value={"AAA": moved}):
             at = _apptest()
             at.run()
             assert not at.exception, at.exception
             text = _rendered_text(at)
-            assert "110.00" in text and "(+10.0%" in text, \
-                text[:900]
-            (h.path / "charts" / "sheets.json").write_text(
-                json.dumps({"sheet_001.png": ["BBB", "DDD", "EEE"]}))
-            at = _apptest()
-            at.run()
-            assert not at.exception, at.exception
-            assert at.get("plotly_chart") and not at.get("imgs"), "no sheet: the scan's chart"
-            assert "(+10.0%" in _rendered_text(at), "the drift caption under either chart"
+            assert "110.00" in text and "(+10.0%" in text, text[:900]
+            assert "**Pivot** 100.00" in text, "the numbers stay the hunt's"
+        (h.path / "charts" / "sheets.json").write_text(
+            json.dumps({"sheet_001.png": ["BBB", "DDD", "EEE"]}))
+        at = _apptest()
+        at.run()
+        assert not at.exception, at.exception
+        assert not at.get("plotly_chart") and not at.get("imgs")
+        assert any("No chart" in str(i.value) for i in at.info), "no scan and no sheet"
 
 
 def test_hunt_page_add_to_watchlist():
+    """Add puts the name on the watchlist with the hunt's pivot and answers nothing; an
+    answer adds nothing. The two are separate buttons by the user's choice (§6.134)."""
     with _HuntDir():
         at = _apptest()
         if at is None:
             return
         at.run()
-        assert "⭐ Add AAA" in "".join(b.label for b in at.button), [b.label for b in at.button]
-        at.button(key="hunt_wl_add").click().run()
+        assert at.button(key="tri_add").label == "⭐ Add · pivot 100.00"
+        at.button(key="tri_add").click().run()
         assert not at.exception, at.exception
         assert any("AAA added with the pivot frozen at 100.00" in str(t.value) for t in at.toast), \
             [str(t.value) for t in at.toast]
-        assert "✓ AAA is on the watchlist" in _rendered_text(at)
+        text = _rendered_text(at)
+        assert "✓ on the watchlist" in text and "1 of 3 · **AAA**" in text, "Add stays put"
         disk = load_watchlist(cache.WATCHLIST_JSON)
         assert [e["ticker"] for e in disk] == ["AAA"] and disk[0]["judged_pivot"] == 100.0
-        assert at.session_state["watchlist"] if "watchlist" in at.session_state else True
+        assert disk[0]["note"] == f"weekend hunt {HUNT_DATE}"
+        assert triage_view.load_decisions().empty, "Add saves no answer"
+        at.button(key="tri_next").click().run()
+        at.button(key="tri_yes").click().run()
+        assert not at.exception, at.exception
+        made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
+        assert made == {"BBB": "yes"}, made
+        assert [e["ticker"] for e in load_watchlist(cache.WATCHLIST_JSON)] == ["AAA"], \
+            "a Yes adds nothing"
+        # An Add after the answer records the call in the note.
+        at.button(key="tri_prev").click().run()
+        assert "your call: **Yes**" in _rendered_text(at)
+        at.button(key="tri_add").click().run()
+        notes = {e["ticker"]: e["note"] for e in load_watchlist(cache.WATCHLIST_JSON)}
+        assert notes["BBB"] == f"weekend hunt {HUNT_DATE}: your Yes", notes
 
 
 def test_hunt_page_start_writes_request():
@@ -350,6 +376,75 @@ def test_hunt_page_status_poll_done():
         assert any("Hunt running on the PC" in str(i.value)
                    and "review attempt 1 of 2" in str(i.value) for i in at.info)
         assert at.button(key="hunt_start").disabled
+
+
+# ---- the Triage tab (plan 2026-11-30 §4) ------------------------------------------- #
+def test_triage_view_decisions():
+    """Two names answered in turn both stay in the file; answering a name again replaces
+    its row; a bad answer is refused; the queue is the shown names in rank order."""
+    with _HuntDir() as h:
+        shown = h.shown
+        sl = triage_view.load_shortlist(h.path)
+        assert [r["ticker"] for r in triage_view.queue(sl)] == shown, shown
+        assert triage_view.load_shortlist(h.root / "missing") is None
+        path = triage_view.decisions_path()
+        assert path == h.root / "decisions.csv"
+        triage_view.save_decision(path, "AAA", HUNT_DATE, "no", 100.0, 1, now="t1")
+        triage_view.save_decision(path, "BBB", HUNT_DATE, "watch", 101.0, 1, now="t2")
+        triage_view.save_decision(path, "AAA", HUNT_DATE, "yes", 100.0, 1, now="t3")
+        made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
+        assert made == {"AAA": "yes", "BBB": "watch"}, made
+        assert path.read_text(encoding="utf-8").count("AAA") == 1
+        for bad in (("AAA", "maybe"), ("", "no")):
+            try:
+                triage_view.save_decision(path, bad[0], HUNT_DATE, bad[1], 1, 1)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{bad} was accepted")
+        assert triage_view.area_text("tight", "drifting") == "tight area, drifting"
+        assert triage_view.area_text("not_formed", "not_formed") == "no final tight area yet"
+
+
+def test_hunt_page_triage():
+    """The Triage tab steps the shown names with the scan's chart, saves Yes / Watch / No
+    and moves on."""
+    with _HuntDir() as h:
+        shown = h.shown
+        payload = _payload(100.0, 102.0)
+        with patch.object(hunt_view, "latest_payloads", return_value={shown[0]: payload}):
+            at = _apptest()
+            if at is None:
+                return
+            at.run()
+            assert not at.exception, at.exception
+            tab = at.tabs[0]
+            text = " ".join(str(m.value) for m in list(tab.markdown) + list(tab.caption))
+            assert f"1 of {len(shown)} · **{shown[0]}**" in text, text[:600]
+            assert "0 of" in text and "answered" in text
+            assert at.get("plotly_chart"), "the scan's chart with leg lines"
+            at.button(key="tri_no").click().run()
+            assert not at.exception, at.exception
+            made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
+            assert made == {shown[0]: "no"}, made
+            text = " ".join(str(m.value) for m in list(at.tabs[0].markdown))
+            assert f"2 of {len(shown)} · **{shown[1]}**" in text, text[:400]
+
+
+def test_hunt_page_triage_without_shortlist():
+    """A hunt from before the shortlist says so on the Triage tab; its narrative and
+    stored report still open."""
+    with _HuntDir() as h:
+        (h.path / "shortlist.csv").unlink()
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        assert any("no shortlist" in str(i.value) for i in at.tabs[0].info)
+        assert not [b for b in at.button if b.key and b.key.startswith("tri_")]
+        assert "Thin **breadth**." in _rendered_text(at)
+        assert not any("no report.html" in str(i.value) for i in at.info)
 
 
 if __name__ == "__main__":

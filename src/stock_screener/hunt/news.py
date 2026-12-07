@@ -1,7 +1,7 @@
-"""Recent headlines for the hunt's PASS names, from public RSS feeds.
+"""Recent headlines for the names the hunt's shortlist shows, from public RSS feeds.
 
-The fetching is deterministic code; the judgment (``catalyst.json``) is the reviewer's,
-made from these files alone. The unattended review has no web access, so a headline it
+The fetching is deterministic code; the judgment (``catalyst.json``) is the skill's,
+made from these files alone. The unattended run has no web access, so a headline it
 cannot find here does not exist for it. Two feeds per ticker, merged, de-duplicated by
 title and ordered newest first: Yahoo Finance's per-ticker feed and a Google News search.
 """

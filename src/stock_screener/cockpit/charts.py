@@ -83,7 +83,7 @@ def build_chart(ticker: str, df: pd.DataFrame, vcp: Optional[dict] = None,
     """Return a 3-row Plotly figure: candlestick + SMAs (top), volume, RMV (bottom).
 
     ``leg_lines`` draws each contraction as a peak-to-trough line with its depth at the
-    trough, the way the hunt's review sheets draw them.
+    trough, the way the hunt's chart sheets draw them.
 
     ``marks`` are Step-3 chart markers, ``{"date", "pane": "price"|"volume", "text",
     "symbol", "color"}``: a price mark sits under that bar's low, a volume mark on top of

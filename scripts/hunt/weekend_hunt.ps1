@@ -10,7 +10,7 @@ the cockpit's Weekend Hunt page reads it.
 
 The deliverable is docs\hunt\<date>\report.html with its charts\ beside it, and the same
 hunt folder on the Pi. The working state stays in data\cockpit\hunt\<date>\: summary.md
-(the reviewer's closing message), and FAILED.txt when the run did not finish.
+(the skill's closing message), and FAILED.txt when the run did not finish.
 Log: data\cockpit\hunt\logs\<date>.log.
 Exit code: 0 when the run left a current report and pushed it, 1 otherwise.
 
@@ -25,7 +25,7 @@ Leave the result on this PC; do not copy the hunt folder to the Pi.
 
 .PARAMETER WakeTest
 Skip the hunt. Hold the PC awake for three minutes, then apply the sleep rule. Proves the
-wake timer, the keep-awake and the return to sleep without spending a review.
+wake timer, the keep-awake and the return to sleep without running a hunt.
 #>
 [CmdletBinding()]
 param([switch]$NoSleep, [switch]$SkipPull, [switch]$NoPush, [switch]$WakeTest)
@@ -46,8 +46,8 @@ $Summary  = Join-Path $HuntDir 'summary.md'
 $Settings = Join-Path $PSScriptRoot 'unattended_settings.json'
 $Prompt   = Join-Path $PSScriptRoot 'unattended_prompt.txt'
 
-$ReviewMinutes     = 90   # one headless skill run is stopped after this long
-$ReviewAttempts    = 2    # the skill resumes from where the last attempt stopped
+$SkillMinutes      = 90   # one headless skill run is stopped after this long
+$SkillAttempts     = 2    # a second attempt redoes the skill's steps
 $WakeWindowMinutes = 10   # a resume this close to the start counts as a wake for the run
 $WakeTestSeconds   = 180  # longer than Windows' 2-minute unattended sleep timeout
 
@@ -118,19 +118,19 @@ function Get-RunWake {
     return $resume.TimeCreated
 }
 
-# One headless skill run (gates, news, catalysts, narrative, report). Returns claude's exit
+# One headless skill run (news, catalysts, narrative, report). Returns claude's exit
 # code, or -1 when it was stopped for running long.
-function Invoke-Review([string]$Claude, [int]$Attempt) {
-    $out = Join-Path $HuntDir "review_$Attempt.out.txt"
-    $err = Join-Path $HuntDir "review_$Attempt.err.txt"
+function Invoke-Skill([string]$Claude, [int]$Attempt) {
+    $out = Join-Path $HuntDir "skill_$Attempt.out.txt"
+    $err = Join-Path $HuntDir "skill_$Attempt.err.txt"
     # The allowlist in $Settings is the safety boundary: dontAsk refuses everything else.
     $argv = @('-p', '--permission-mode', 'dontAsk', '--settings', "`"$Settings`"", '--strict-mcp-config')
     $proc = Start-Process -FilePath $Claude -ArgumentList $argv -WorkingDirectory $Repo `
         -NoNewWindow -PassThru -RedirectStandardInput $Prompt `
         -RedirectStandardOutput $out -RedirectStandardError $err
     $null = $proc.Handle    # without this, 5.1 loses ExitCode
-    if (-not $proc.WaitForExit($ReviewMinutes * 60000)) {
-        Write-Log "review still running after $ReviewMinutes min; stopping it"
+    if (-not $proc.WaitForExit($SkillMinutes * 60000)) {
+        Write-Log "the skill is still running after $SkillMinutes min; stopping it"
         & taskkill.exe /PID $proc.Id /T /F | Out-Null
         return -1
     }
@@ -169,22 +169,16 @@ function Invoke-Hunt {
         Write-Log 'no CLAUDE_CODE_OAUTH_TOKEN in the environment; relying on a stored claude login'
     }
 
-    # The chart review runs here, outside the skill: the hunt CLI answers each chart's form
-    # from the detector's numbers, so no session judges the charts.
-    foreach ($step in @('candidates', 'charts')) {
+    # These run here, outside the skill, so the cockpit's Triage tab has its shortlist even
+    # when the skill fails. `shortlist` MUST come before `charts`, which draws its shown names.
+    foreach ($step in @('candidates', 'shortlist', 'charts')) {
         if ((Invoke-Bash "$huntSh $step --date $Date").Code -ne 0) { throw "hunt $step failed." }
-    }
-    if ((Invoke-Bash "$huntSh review --reviewer rules --date $Date").Code -ne 0) {
-        throw 'the chart review failed.'
-    }
-    if ((Invoke-Bash "$huntSh validate-verdicts --date $Date").Code -ne 0) {
-        throw 'the review did not leave one verdict per candidate.'
     }
 
     $done = $false
-    for ($attempt = 1; $attempt -le $ReviewAttempts -and -not $done; $attempt++) {
-        Write-Log "skill attempt $attempt of $ReviewAttempts"
-        $code = Invoke-Review $claude.Source $attempt
+    for ($attempt = 1; $attempt -le $SkillAttempts -and -not $done; $attempt++) {
+        Write-Log "skill attempt $attempt of $SkillAttempts"
+        $code = Invoke-Skill $claude.Source $attempt
         Write-Log "claude exited $code"
         $built = Get-Item $Report -ErrorAction SilentlyContinue
         $done = ($code -eq 0) -and $built -and $built.LastWriteTime -ge $Started
@@ -192,7 +186,7 @@ function Invoke-Hunt {
 
     $built = Get-Item $Report -ErrorAction SilentlyContinue
     if (-not $built -or $built.LastWriteTime -lt $Started) {
-        Write-Log 'the review did not build the report; building it now'
+        Write-Log 'the skill did not build the report; building it now'
         if ((Invoke-Bash "$huntSh report --date $Date").Code -ne 0) {
             throw 'building the report failed.'
         }

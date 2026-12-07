@@ -1,16 +1,16 @@
 """What the Weekend Hunt page reads and does, without Streamlit, so it is unit-testable.
 
 A hunt result is a folder ``data/cockpit/hunt/<date>/`` the hunt PC pushes to the Pi
-(diagnostics.csv, verdicts.csv, meta.json, narrative.md, catalyst.json, report.html,
-charts/). This module finds those folders, orders the PASS stocks for the page to step
-through one at a time, leaves a request for the hunt PC and reads its status
-(``hunt_request``), and adds a stock to the watchlist.
+(diagnostics.csv, shortlist.csv, meta.json, narrative.md, catalyst.json, report.html,
+charts/). This module finds those folders, gives the page each name's entry numbers,
+levels and chart sheet, leaves a request for the hunt PC and reads its status
+(``hunt_request``), and adds a stock to the watchlist. The names the page steps through
+come from ``triage_view``.
 """
 from __future__ import annotations
 
 import base64
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote
@@ -20,14 +20,10 @@ from src.stock_screener.cockpit.export import (load_watchlist, make_entry, merge
                                                 save_watchlist, watchlist_tickers)
 from src.stock_screener.hunt import pipeline as pl
 from src.stock_screener.hunt.report import (HuntState, load_catalysts,  # noqa: F401 (re-export)
-                                            load_state, review_sheets)
+                                            load_state, chart_sheets)
 
 HUNT_DATE_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-BUCKET_ORDER = ("buy_zone", "approaching", "below", "past_entry")
-BUCKET_LABEL = {"buy_zone": "buy zone", "approaching": "approaching",
-                "below": "below pivot", "past_entry": "past entry",
-                "earnings_blocked": "earnings-blocked"}
-_PANEL_NAMES = ("top-left", "top-right", "bottom-left", "bottom-right")
+SHEET_PANELS = 4             # a chart sheet is a 2×2 grid
 _IMG_RX = re.compile(r'<img\s[^>]*src="charts/([^"]+)"[^>]*>')
 
 
@@ -67,18 +63,7 @@ def load_state_safe(hunt_path: Path) -> Tuple[Optional[HuntState], str]:
         return None, f"{hunt_path.name}: {type(e).__name__}: {e}"
 
 
-# ---- stepping through the picks --------------------------------------------- #
-@dataclass
-class Pick:
-    ticker: str
-    bucket: str            # a BUCKET_ORDER key, or "earnings_blocked"
-    row: dict              # the diagnostics row, as load_state converts it
-    verdict: str
-    notes: str
-    blocked: bool
-    earnings_in: Optional[int]
-
-
+# ---- one name's sheet and numbers ------------------------------------------- #
 def _earnings_in(row: dict) -> Optional[int]:
     try:
         return int(float(row.get("earnings_in")))
@@ -86,25 +71,11 @@ def _earnings_in(row: dict) -> Optional[int]:
         return None
 
 
-def ordered_picks(state: HuntState) -> List[Pick]:
-    """Every PASS stock, bucket by bucket in ``BUCKET_ORDER`` (the hunt already sorts
-    each bucket by quality), then the PASS stocks blocked by an upcoming earnings report,
-    soonest report first."""
-    def pick(row, bucket, blocked):
-        v = state.verdicts.get(row["ticker"]) or {}
-        return Pick(row["ticker"], bucket, row, v.get("verdict", "PASS"),
-                    v.get("notes", ""), blocked, _earnings_in(row))
-    out = [pick(r, b, False) for b in BUCKET_ORDER for r in state.buckets.get(b, [])]
-    blocked = sorted(state.blocked, key=lambda r: _earnings_in(r) or 0)
-    out += [pick(r, "earnings_blocked", True) for r in blocked]
-    return out
-
-
 def sheet_for(hunt_path: Path, state: HuntState,
               ticker: str) -> Optional[Tuple[Path, int, int, Optional[int]]]:
-    """``(png, sheet_no, n_sheets, panel_index)`` of the review sheet listing ``ticker``,
+    """``(png, sheet_no, n_sheets, panel_index)`` of the chart sheet listing ``ticker``,
     or None when no sheet lists it. A sheet whose ticker list is unknown never matches."""
-    sheets = review_sheets(hunt_path, state.diag_rows)
+    sheets = chart_sheets(hunt_path, state.diag_rows)
     for i, (png, tickers) in enumerate(sheets, start=1):
         if tickers and ticker in tickers:
             return png, i, len(sheets), tickers.index(ticker)
@@ -112,9 +83,9 @@ def sheet_for(hunt_path: Path, state: HuntState,
 
 
 def sheet_panel(png: Path, j: Optional[int]) -> Optional[bytes]:
-    """The quarter of a 2×2 review sheet that holds panel ``j``, as PNG bytes. None when
+    """The quarter of a 2×2 chart sheet that holds panel ``j``, as PNG bytes. None when
     the panel is unknown or the image cannot be read; the caller shows the whole sheet."""
-    if j is None or not 0 <= j < len(_PANEL_NAMES):
+    if j is None or not 0 <= j < SHEET_PANELS:
         return None
     try:
         import io
@@ -127,14 +98,6 @@ def sheet_panel(png: Path, j: Optional[int]) -> Optional[bytes]:
             return buf.getvalue()
     except Exception:
         return None
-
-
-def panel_name(j: Optional[int]) -> str:
-    """Where a ticker sits on its 2×2 review sheet (``charts.render_sheets`` fills it left
-    to right, then top to bottom)."""
-    if j is None:
-        return "one of the panels"
-    return _PANEL_NAMES[j] if j < len(_PANEL_NAMES) else f"panel {j + 1}"
 
 
 def entry_numbers(row: dict) -> dict:
@@ -158,10 +121,10 @@ PIVOT_DRIFT_PCT = 0.5        # a smaller move is rounding, not a new pivot
 
 
 def hunt_levels(row: dict, scan_levels: Optional[dict] = None) -> dict:
-    """The chart's levels for a hunt pick: the pivot the hunt judged, with its stop, buy
-    zone and +25% target. The pivot detector moves the pivot as new daily prices arrive
-    (a new high starts a new base), so the latest scan's levels can differ from what the
-    verdict and the watchlist entry refer to; the chart MUST show the hunt's. Keys the
+    """The chart's levels for a hunt's name: the hunt's pivot, with its stop, buy zone
+    and +25% target. The pivot detector moves the pivot as new daily prices arrive (a new
+    high starts a new base), so the latest scan's levels can differ from what the
+    shortlist and the watchlist entry refer to; the chart MUST show the hunt's. Keys the
     hunt does not record (breakout flags, volume ratio) come from ``scan_levels`` when
     given."""
     nums = entry_numbers(row)
@@ -247,13 +210,16 @@ def hunt_progress() -> dict:
 
 
 # ---- the watchlist ---------------------------------------------------------- #
-def hunt_note(hunt_date: str, verdict: str, notes: str) -> str:
-    return f"weekend hunt {hunt_date}: {verdict}" + (f" — {notes}" if notes else "")
+def hunt_note(hunt_date: str, call: str = "") -> str:
+    """The watchlist entry's note. ``call`` is the user's Triage answer as the page shows
+    it ("Yes", "Watch", "No"), or blank when the name has none."""
+    return f"weekend hunt {hunt_date}" + (f": your {call}" if call else "")
 
 
 def add_to_watchlist(session_entries: Optional[list], ticker: str, pivot, hunt_date: str,
-                     verdict: str, notes: str = "") -> Tuple[List[dict], bool]:
-    """Add ``ticker`` with the hunt's pivot frozen as the judged pivot.
+                     call: str = "") -> Tuple[List[dict], bool]:
+    """Add ``ticker`` with the hunt's pivot frozen as the judged pivot and ``hunt_note``
+    as its note.
 
     The session's copy, when the scan page has one, decides which tickers are on the
     list, so the entry is added there and merged with the disk copy before saving, the
@@ -264,7 +230,7 @@ def add_to_watchlist(session_entries: Optional[list], ticker: str, pivot, hunt_d
     if ticker in watchlist_tickers(base):
         return base, False
     entry = make_entry(ticker, pivot, _dt.date.today().isoformat(), "judged",
-                       hunt_note(hunt_date, verdict, notes))
+                       hunt_note(hunt_date, call))
     if entry is None:
         return base, False
     merged = merge_frozen_pivots(base + [entry], load_watchlist(cache.WATCHLIST_JSON))

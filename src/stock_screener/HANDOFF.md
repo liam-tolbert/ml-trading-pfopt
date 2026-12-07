@@ -4,15 +4,17 @@
 cross-sectional track). The momentum-*factor* experiment is closed; its essentials are in
 `HANDOFF_HISTORY.md` §5.
 
-**Status (2026-10-09):** live paper trading on a dedicated Raspberry Pi. Weekly `full_us` hunt →
-frozen-pivot watchlist → half-hourly refresh + trigger checks → GTC-stopped entries. The hunt runs
-on the Windows PC when the Pi asks (Fridays 17:58, or the Weekend Hunt page's Start) and is
-reviewed in the cockpit's Weekend Hunt page, one PASS name at a time with its catalyst read (§8). Sell automation is **armed** on the
-Pi (`AUTOSELL=1` since 2026-10-02); armed entries are built but disarmed (`AUTOBUY` unset). A SEPA-fidelity
-audit (the local, gitignored `SEPA_AUDIT.md`) drove §6.72–§6.99. §6.100 trimmed what this stage
-doesn't use, and the audit is frozen until the journal has ~20 more trades (§12). The offline
-suites `tests/test_cockpit.py` and `tests/test_hunt.py` gate every deploy and print their own
-counts.
+**Status (2026-12-02):** live paper trading on a dedicated Raspberry Pi. Weekly `full_us` hunt →
+the user triages a shortlist of its charts in the cockpit → frozen-pivot watchlist → half-hourly
+refresh + trigger checks → GTC-stopped entries. The hunt runs on the Windows PC when the Pi asks
+(Fridays 17:58, or the Weekend Hunt page's Start; §8). Sell automation is **armed** on the Pi
+(`AUTOSELL=1` since 2026-10-02); armed entries are built but disarmed (`AUTOBUY` unset). The
+SEPA-fidelity audit (the local, gitignored `SEPA_AUDIT.md`) is frozen until the journal has ~20
+more trades (§12). `tests/test_cockpit.py` and `tests/test_hunt.py` gate every deploy.
+
+**History.** The research record and the change ledger live in `HANDOFF_HISTORY.md` (its §1,
+§3, §5 and §11); the `§6.NN` anchors in test docstrings and this file point there. A new ledger
+entry goes there, numbered after the last one.
 
 **Research verdict (2026-06-29) — no out-of-sample alpha.** A strong in-sample result (α t=2.49) was
 overfit; OOS collapsed it to t=0.47. Risk management is real; selection is not. The user trades this
@@ -25,22 +27,12 @@ the judge.**
 
 ---
 
-## 1. Research: what was tested and what it showed
-
-Moved to `HANDOFF_HISTORY.md` §1. The verdict is in the header: no out-of-sample alpha; risk
-management is real, selection is not.
-
 ## 2. Methodology lessons
 
 - **★ The in-sample tuning trap.** A knob chosen after seeing the outcome manufactured a fake
   t=2.49. **Any positive result from a post-hoc knob is suspect until OOS-validated.** The same
   holds for a new Step-3 read: its thresholds are fixed before it is measured
   (`SEPA_METHODOLOGY.md` §0).
-
-## 3. Open research questions
-
-Moved to `HANDOFF_HISTORY.md` §3. The one genuinely open question is whether the screen's score
-predicts which names delist.
 
 ## 4. Rules — never do these
 
@@ -73,12 +65,6 @@ predicts which names delist.
 - **Don't design around a "known" API constraint that was never verified live.** "Alpaca market OTOs
   can't be GTC" was assumed for a month and was simply false — the disproof was a five-minute
   1-share probe, and the assumption cost an unprotected overnight position.
-- **Don't let tests depend on wall-clock/market state.** Any time-coupled feature needs its test
-  bypass designed in, not discovered.
-
-## 5. Momentum factor (closed 2026-06-04)
-
-Moved to `HANDOFF_HISTORY.md` §5. Verdict: STOP; the ranking carries no market-neutral information.
 
 ---
 
@@ -99,7 +85,7 @@ the discipline.
 |---|---|
 | `data_feed.py` | yfinance layer: universe, price cache, incremental top-ups, fundamentals (yfinance quarters, estimates, holders; EDGAR facts and 8-K release dates) |
 | `scan.py` / `vcp.py` / `indicators.py` | the funnel, the VCP tier detector, RMV/BBWP/squeeze |
-| `swings.py` / `base_read.py` | the ZigZag and the final-area read the detector uses; the hunt's eight base answers computed from the detector's reads (§10) |
+| `swings.py` | the leg walk and the final-area read the detector uses (§10) |
 | `scan_worker.py` | background scan thread + process-wide result store (`last_scan.pkl`) |
 | `triggers.py` | pure trigger evaluation; `export.py` the watchlist store |
 | `trade.py` | Alpaca paper submit path, stops, the exposure gate, the journal + Loss Adjustment Exercise |
@@ -113,7 +99,8 @@ the discipline.
 | `app.py` + `pages/` | Streamlit surfaces (scan, SEPA Guide, Positions, Journal, Weekend Hunt, Hand Bench) |
 | `bench_view.py` | the Hand Bench page's reads and writes without Streamlit: the benchmark's names and answers, one frame read by today's detector, the answers overlay `data/cockpit/bench/answers.csv` (§6.114) |
 | `panels.py` | the Step-2 panel and its helpers, shared by `app.py` and the pages (pages MUST NOT import `app.py`) |
-| `hunt_view.py` / `hunt_request.py` | the Weekend Hunt page's reads without Streamlit: hunt folders under `data/cockpit/hunt/`, the PASS click-through order, the catalyst reads, add-to-watchlist; the request/status files the hunt PC's poller works from |
+| `hunt_view.py` / `hunt_request.py` | the Weekend Hunt page's reads without Streamlit: hunt folders under `data/cockpit/hunt/`, a name's chart sheet, entry numbers and levels, the catalyst reads, add-to-watchlist; the request/status files the hunt PC's poller works from |
+| `triage_view.py` | the Weekend Hunt page's Triage tab without Streamlit: the hunt's `shortlist.csv` in rank order, and the user's Yes / Watch / No in `data/cockpit/hunt/decisions.csv` (§6.132) |
 
 **Key data semantics:**
 - **Frozen pivots.** Watchlist entries carry `judged_pivot` — the detected pivot drifts every scan, so
@@ -198,14 +185,14 @@ manual legacy holdings can never poison "flat". Two consecutive tagged losses �
 **Fail direction is asymmetric by design:** unknown → manual path OPEN (the human judges), unattended
 executor CLOSED.
 
-**Judging a base.** RMV is the tightness discriminator (<25 tight, >45 loose) — tightening legs and
-`fund_score` can flatter a loose base. Read raw rev/EPS YoY, not `fund_score` (it counts n/a as a
+**Judging a base.** RMV is a tightness read for the eye (<25 tight, >45 loose), not a tier
+rule (§6.133) — tightening legs and `fund_score` can flatter a loose base. Read raw rev/EPS YoY, not `fund_score` (it counts n/a as a
 fail). Never hard-gate on fundamentals: patchy yfinance data would drop *thin-data* names, not weak
 ones — the same never-miss failure the VCP gate had. Shrink the list with **Tier A + RS** instead.
 **F (`fund_score`) is 0–8** (§6.89): revenue ≥ 20%, EPS ≥ 20%, EPS accelerating, margin expanding,
 Code 33, annual EPS up, the current-year estimate raised ≥ 5% over 90 days, and the last report
 held (no ≥ 5% drop on ≥ 1.5× volume). A foreign filer can't pass Code 33, annual EPS or the
-reaction (no EDGAR data), so its F tops out near 5. The slider and `--min-fund` default to 0.
+reaction (no EDGAR data), so its F tops out near 5. The slider defaults to 0.
 
 **Live scorecard (13 closed, 2026-10-01):** 1W/12L, expectancy −1.9%, −$14.7k. Loss control
 WORKED (avg loss −2.4%, worst −6%, avg win +4.0%); what failed was follow-through. Every exit was
@@ -264,11 +251,11 @@ cockpit_<date>.log` holds dated run logs (14-day retention) and **survives deplo
 **The weekend hunt — run on the Windows box, read on the Pi (§6.101, §6.104).** A hunt is
 requested on the Pi (the Weekend Hunt page's Start button, or the Friday 17:58 timer) and run
 by the PC's poller, which calls `scripts/hunt/weekend_hunt.ps1`. That script copies the Pi's
-`last_scan.pkl`, `watchlist.json` and `account.json` down, runs the chart review (`hunt
-review`, answered from the detector's numbers since §6.109), then the `/weekend-hunt` skill
-headless (`claude -p`) for the gates,
-catalysts, narrative and report, checks the result itself, and pushes the hunt folder back to
-the Pi.
+`last_scan.pkl`, `watchlist.json` and `account.json` down, runs `hunt candidates`, `hunt
+shortlist` (§6.132) and `hunt charts`, then the `/weekend-hunt` skill headless (`claude -p`)
+for the news, catalysts, narrative and report, builds the report itself when the skill did
+not, and pushes the hunt folder back to the Pi. Nothing in the run judges a chart: the user
+does, on the page's Triage tab (§6.134).
 
 - **Requests and tasks (§6.104): nothing connects to the PC.** A request is
   `data/cockpit/hunt/request.json` on the Pi (`cockpit/hunt_request.py`), written by the page's
@@ -285,25 +272,24 @@ the Pi.
   (`wscript.exe`), so no console window exists to be closed; Task Scheduler's End stops one.
 - **Output:** the run pushes its folder to the Pi's `data/cockpit/hunt/<date>/`
   (`push_result.sh`; renamed into place, so the app never reads a half copy; a failed push is a
-  failed run). The same folder stays on the PC with the working state (`summary.md`, verdict
-  batches, `FAILED.txt` naming the reason when a run did not finish), and `report.html` with
-  its `charts/` is mirrored to `docs/hunt/<date>/`. Log: `data/cockpit/hunt/logs/<date>.log`.
-- **The Weekend Hunt page (§6.104, §6.105)** lists a dated folder only once it holds
-  `report.html` (`hunt_view.FINISHED_FILES`), so a run in progress never shows. It shows every
-  PASS name one at a time, laid out to fit one laptop screen: a control strip (Prev, the
-  verdict, ⭐ Add to watchlist, Next), the chart beside the verdict and entry numbers, then
-  Step 2 beside the catalyst read. **The chart is the name's quarter of the hunt's review
-  sheet** (§6.112), the matplotlib chart the verdict was made on, so it draws the hunt's levels,
-  not the latest scan's: the detector re-anchors pivots as bars arrive, and the verdict, the
-  numbers and the watchlist entry all refer to the pivot the hunt judged. When today's scan puts
-  the pivot ≥ 0.5% elsewhere, a caption says so (`hunt_view.pivot_drift`). Only a name with no
-  sheet gets the interactive scan chart at 500 px, with the hunt's levels and a dotted "today's
-  pivot" line (`hunt_view.hunt_levels`).
+  failed run). The same folder stays on the PC with the working state (`summary.md`, the
+  skill's output files, `FAILED.txt` naming the reason when a run did not finish), and
+  `report.html` with its `charts/` is mirrored to `docs/hunt/<date>/`. Log:
+  `data/cockpit/hunt/logs/<date>.log`.
+- **The Weekend Hunt page (§6.104, §6.105, §6.132, §6.134)** lists a dated folder only once
+  it holds `report.html` (`hunt_view.FINISHED_FILES`), so a run in progress never shows. Its
+  first tab, **Triage** (`triage_view.py`), steps through the hunt's `shortlist.csv` one
+  interactive chart at a time (the latest scan's bars, the hunt's levels, each pullback drawn
+  and labelled) for the user's Yes / Watch / No. Under the chart: the entry numbers, Step 2,
+  the catalyst and ⭐ Add to watchlist. Add saves no decision, and a decision adds nothing. The
+  chart draws the pivot the hunt judged; when today's scan puts it ≥ 0.5% elsewhere a caption
+  says so (`hunt_view.pivot_drift`). A name the latest scan no longer holds shows its quarter
+  of the hunt's chart sheet. **Narrative** and **Report** show the skill's text and the
+  stored `report.html`. A hunt with no `shortlist.csv` (every one before 2026-11-27) has no
+  Triage list; its stored report still opens.
 - **The allowlist is the safety boundary** (`scripts/hunt/unattended_settings.json`): the hunt
   CLI, file reads, and writes inside `data/cockpit/hunt/`. No ssh, no cockpit or trade code.
-  The weekly run makes no chart-review call. Run by hand, `review --reviewer claude` gives
-  each call the Read tool only, in `--safe-mode` (no project files or skills), with `dontAsk`
-  refusing everything else (`reviewer.claude_cli`).
+  The skill reads catalysts and writes the narrative; it MUST NOT judge a chart.
 - **Needs:** the standalone `claude` CLI on PATH (`~/.local/bin/claude.exe`), logged in once:
   the stored login in `~/.claude/.credentials.json` is used, and bills the subscription, not the
   API. `CLAUDE_CODE_OAUTH_TOKEN` also works. The desktop app's login is not usable from a task.
@@ -315,7 +301,7 @@ the Pi.
   `register_task.ps1 -WakeTestInMinutes 5` proves the wake without spending a review;
   `-Unregister` removes all three tasks.
 - **Artifact:** the task cannot publish one (no Artifact tool outside a session). Ask a session
-  to publish a run; the skill's step 11 has the call (`report.html` plus its sheets). Printing
+  to publish a run; the skill's step 12 has the call (`report.html` plus its sheets). Printing
   an artifact from the claude.ai viewer cuts it off; print `report.html` from a browser instead.
 
 **App hung?** (a page spins forever and Refresh does nothing). Separate "the account is unreachable"
@@ -337,9 +323,8 @@ stuck Alpaca call: a finished request leaves exactly that.
 
 ## 9. Conventions
 
-- **Source comments say WHY the code must be this way, never which bug/review/date produced it**
-  (§6.47). The incident ledger lives in test docstrings and `HANDOFF_HISTORY.md`. `CLAUDE.md`
-  at the repo root holds the full comment and commit rules.
+- **Comments and commits follow `CLAUDE.md`** at the repo root: a comment says why, never which
+  bug, review or date produced it (§6.47).
 - **`breadth.csv` is appended only by the scheduled screen.** An in-app scan mid-session would
   write a provisional row; `screen_job` runs after the settle. A same-evening rerun replaces
   the day's row.
@@ -392,8 +377,8 @@ Constants and API facts that are expensive to rediscover. Change one only with a
   between, the tops stay within **1.15×**, and it is ≥ **0.9×** as deep as the leg after it,
   **one** exception tolerated. At most 6 legs. On the 200 old charts the exception is what
   moved most YES charts from A to B (§6.109).
-- **RMV veto is conditional** — only while price is *below* the pivot (a breakout IS a volatility
-  burst; SMBC read RMV 100 mid-breakout). Cutoff **30**.
+- **RMV never decides the tier (§6.133).** It is computed, returned and shown. The legs alone
+  decide `is_vcp`.
 - **Sanity rules:** leg ≥ **2** bars (quiet climbers have genuine 2-day final shakeouts) · base ≥
   **2.0** weeks · newest leg ≤ **13** weeks · **dead tape** = median daily true-range% over the
   last 42 bars < **1%** (median, not max — one pop-day defeats a max rule). Dead-tape runs only
@@ -411,14 +396,8 @@ Constants and API facts that are expensive to rediscover. Change one only with a
   `pivot_price` (the base top, internal: the app's pivot is `_entry_levels`'s); the **final area**
   (`swings.tight_area`: the longest run of the last 3–10 bars before any breakout whose range
   is ≤ **8%** of the close; tight at ≥ **5** bars, loose under, not formed until 3 bars
-  follow the last trough); one **ZigZag at 3.5%** over the base (`zz_legs`, `recoveries`,
-  `swings_disagree` = an earlier swing more than **1.10×** the one before); the breakout bar;
-  `violations`; and a V read that answers nothing (`base_read.V_SHAPE_ENABLED` off).
-- **The hunt's base answers (`base_read.read_form`, §6.109).** Wider leg = the newest ZigZag
-  swing > 1.10× the one before. Heavy selling = ≥ 3 heavy down days with up/down volume < 1.
-  Drying up = dry-up ratio < 1, else mixed. Pivot several = the base top more than
-  `NO_CHASE_PCT` above the area's high. Wild swings = typical day ≥ 8% or stop room < 1.
-  `pattern` is vcp/no_base only and `base_count` is always `cant_tell`.
+  follow the last trough); the breakout bar; and `violations`. The ZigZag pass over the
+  base and the V read went with the rules review, their only reader (§6.135).
 
 **`pct_to_pivot` sign convention:** negative = price ABOVE the pivot (into/past the buy zone);
 positive = BELOW it (not yet triggered). Sweet spot ≈ 0 to −5%; deeply negative = chasing.
@@ -558,67 +537,67 @@ incremental cache plus keeping sweeps rare (§6.64). If sustained limits return,
 adaptive cooldown (all-empty batch → sleep 30–60 s once) or an Alpaca daily-bars backend for the cold
 scan. **IP/proxy rotation was raised and rejected** — ToS-violating and the wrong tool here.
 
-## 11. Change ledger
-
-Moved to `HANDOFF_HISTORY.md` §11, where the `§6.NN` anchors cited in test docstrings and
-source comments live. A new entry goes there, numbered after the last one.
-
 ## 12. Open items
 
 - **The SEPA audit is frozen (§6.100).** No new feature is built from `SEPA_AUDIT.md` until the
   journal has about 20 more closed trades; then re-read it against the record. A change MUST
   come from a real trade that would have gone differently, or from a gap the journal shows.
-- **The detector and the rules reviewer are unmeasured (§6.109, §6.110).** Until they pass,
-  the user still checks every chart. The check is the hand benchmark (§6.113):
-  - 215 names in `tests/fixtures/hand_bench/`, each frame frozen at its scan date. ROKU,
-    RLYB and BRCC were removed on 2026-11-25 as broken or event-driven charts (§6.124).
-    - All 215 are labelled and are scored as one set (user decision, 2026-11-27, §6.126):
-      23 PASS, 76 PASS-, 116 FAIL after the relabel merged on 2026-11-27 (§6.125).
-    - 198 come from the hunts and the random draws (20 PASS, 65 PASS-, 113 FAIL). The
-      first pass on them, 2026-11-06 to 11-10, had 12 PASS, 130 PASS-, 56 FAIL. The 91
-      verdicts copied from the hunts before 2026-11-04 still sit in
-      `data/cockpit/hunt/2026-10-{18,23}/labels.csv`.
-    - 17 (`source` "hand-pick likely PASS 2026-11-11", §6.115) were picked by Claude as
-      likely PASS bases, from sheets showing the detector's legs (3 PASS, 11 PASS-, 3 FAIL).
-      They are not a random draw and favour the detector; the `source` column keeps them
-      separable.
-  - **Labelling (§6.114):** the cockpit's Hand Bench page, on the Pi or the laptop, draws each
-    frozen frame with today's detector and takes the verdict alone, each of PASS, PASS-
-    and FAIL with its meaning written under it (§6.117). The daily chart is fitted to the
-    base: eight weeks before its first peak to the scan date, at least 16 weeks (§6.118).
-    A "Go to" box beside Prev and Next jumps to a position in the current list (§6.119),
-    and a searchable picker jumps to a ticker (§6.120). Beside the verdict, the black
-    lines' depths show each pullback against the one before and the last against the
-    deepest, the measure the PASS note uses (§6.122).
-    A name keeps any eight answers
-    it already has. It
-    writes `data/cockpit/bench/answers.csv`, never `labels.csv`. Every name queues by
-    default, labelled ones included. On the laptop,
-    `pull_scan.sh` fetches the Pi's copy as `answers.pi.csv`, `hunt bench-merge` folds both
-    into `labels.csv`, and the user commits. After the deploy that carries the merged
-    labels, the Pi's `answers.csv` is cleared by hand (`rm` under `data/cockpit/bench/`).
-    Until it is, every pull brings its old rows back. It was cleared on 2026-11-27, after
-    the relabel was merged; it held only first-pass rows, including RLYB and BRCC (§6.124).
-    The matplotlib sheets in `data/cockpit/hunt/bench-draw-2026-10-{09,16,23}/charts/`
-    still exist for labelling by hand in `labels.csv`.
-  - Once they are labelled, `hunt bench-score` re-reads every frame with today's code and
-    scores the rules. Merge first: it reads `labels.csv` only. It also lists the user's
-    setups under today's tier: a setup outside tier A is one the hunt never reviews.
-  - Pass = verdict kappa ≥ 0.4 and missed setups ≤ 15% of the user's setups. A setup is
-    PASS or PASS- (`score`'s `setup` block). The user chose this counting rule on
-    2026-11-15 without seeing a score, in their words: "PASS and PASS-" (§6.116; Claude,
-    who asked, had seen part of one). The known label faults are settled: BRCC was
-    removed, and HHS and the two blanks were labelled in the relabel.
-  - Pass or fail, the numbers go in the ledger. No threshold changes without a new
-    pre-registration, and every later change is re-scored on the same 215.
-  - The weekly `label-template` sample is parked on `park/label-template` (§6.111).
-
-  Known before the check: on the 10-18 hunt the rules gave 37 `DQ:expanding`
-  (Claude 12), many on ~4% swings, and `needs_check` on 115 of 136 names, too many to be a
-  useful list. The Claude reviewer (§6.106) stays behind `--reviewer claude` for comparison.
-- **The catalyst read is unscored (§6.104).** Every PASS name now carries a category, a
+- **The hand benchmark (`tests/fixtures/hand_bench/`, §6.113).** 215 names, each frame frozen
+  at its scan date, all labelled by the user: 23 PASS, 76 PASS-, 116 FAIL.
+  - 198 come from the hunts and random draws. The other 17 (`source` "hand-pick likely PASS
+    2026-11-11", §6.115) were picked by Claude as likely PASS and favour the detector. All
+    215 are scored as one set, and every label counts as the user's own (user decisions,
+    2026-11-27 and 2026-11-30, §6.126, §6.127).
+  - **Labelling:** the cockpit's Hand Bench page (Pi or laptop) writes
+    `data/cockpit/bench/answers.csv`. On the laptop, `pull_scan.sh` fetches the Pi's copy as
+    `answers.pi.csv`, `hunt bench-merge` folds both into `labels.csv`, and the user commits.
+    After the deploy that carries them, the Pi's `answers.csv` is cleared by hand, or every
+    pull brings the old rows back.
+  - **Scoring (§6.134):** `hunt bench-score` re-reads every frame with today's detector and
+    writes how its tiers split the labels to `bench_score.json`: names and setups per tier,
+    the PASS names outside Tier A, and a hash of the detector's constants. A setup is PASS or
+    PASS- (the user's rule, 2026-11-15, §6.116). Today: Tier A holds 183 names, 93 of the 99
+    setups and all 23 PASS; tier B holds 32 names and 6 setups. There is no standing pass
+    mark. A detector change MUST register its own marks here before it is scored, as §6.133
+    did, and is then scored once on the same 215; pass or fail, the numbers go in the ledger.
+    The shortlist is scored on the saved scans (`hunt shortlist-replay`, then
+    `shortlist-score`), not on the 215: its checks need a name in several weeks.
+- **What Phase 1 left open** (`docs/plans/2026-11-30-weekly-shortlist.md`; a fresh session
+  starts here):
+  - **Tier A still loses names from week to week (§6.130, §6.131, §6.133).** With the RMV
+    rule gone, 58% of the replayed Tier A list is there a week later (41% before) and 6 of
+    the user's 99 benchmark setups are tier B (16 before). What is left: two thirds of the
+    day-to-day exits are a new, deeper pullback breaking the leg rules, which is the
+    pattern ending; a third are price moving more than 10% from the base top, and over
+    half of those are back within five sessions. Dropping that band was replayed, not
+    registered (§6.133): it adds 10 shown names over six weeks, because the band is
+    measured from the base top and the shortlist from the hunt's pivot.
+  - **The blind check on the RMV change (§6.133).** Once 30 shown names that only the
+    change admits (RMV over 30 under the base top, read from the scan's frames) have a
+    Yes, Watch or No in the Triage decisions, compare their No share with the other shown
+    names over the same weeks. More than 20 points higher reopens the rule. The numbers
+    are Claude's choice; the user can overrule them.
+  - **Earnings hides some setups for good (§6.131).** Of 32 setups hidden for earnings, 6
+    were up 9% or more 20 trading days after closing over the pivot, and most were tier B by
+    the next scan, so no list showed them again. A post-earnings second look is an idea,
+    not yet pre-registered.
+  - **An unconfirmed reading (§6.130).** Claude read the user's "I can just manually select
+    out the fails" as "a hidden setup costs more than a bad chart shown". Confirm it before
+    building on it.
+- **The weekly shortlist is live (§6.128–§6.132).** `hunt shortlist` hides a Tier A name only
+  for a close under the 200-day in the base, more than 5% past or below the pivot, earnings
+  within 21 days, or the user's No on the same base in the last 8 weeks; there is no limit on
+  the count. Replayed on six saved scans with today's detector (§6.133) it shows 17 to 75
+  names a week out of 138 to 243. It is the hunt's only cut: the rules review that wrote
+  PASS / PASS- / FAIL verdicts is removed (§6.134), and the chart is the user's to judge.
+  The Triage tab's answers go to `data/cockpit/hunt/decisions.csv` on the Pi (pulled as
+  `decisions.pi.csv`). They are new labels; scoring anything against them waits for a couple
+  of months of them. The unattended run's allowlist could also deny edits to
+  `decisions*.csv`; that is the user's change to make.
+- The weekly `label-template` sample is parked on `park/label-template` (§6.111).
+- **The catalyst read is unscored (§6.104).** Every shown name carries a category, a
   sentiment and a summary from its headlines. Nothing yet says whether a named catalyst
-  predicts anything; like the verdicts, it is a frozen weekly label waiting for a scorecard.
+  predicts anything; it is a frozen weekly label waiting for a scorecard.
 - **The pyramid add is parked** on branch `park/pyramid-add` (§6.99 lives there). Merge it when a
   real winner sits in a new buy zone; its ledger entry goes into `HANDOFF_HISTORY.md`.
 - **~95 orphan parquets** (~2.2 MB) for names that left the universe. **Do not prune by universe
@@ -667,7 +646,7 @@ source comments live. A new entry goes there, numbered after the last one.
 - **Vendored rules:** `minervini_screener/` — `screening/{phase_indicators,signal_engine,benchmark,indicators}.py`; `LICENSE`, `PROVENANCE.md`. That is the whole package (what was deleted and why: `PROVENANCE.md`).
 - **Test fixture:** `backtest_daily/` — `providers.py`, `fundamentals_adapter.py`, `synthetic_provider.py`: the seeded synthetic market `tests/cockpit/_common.py` builds its prices from. The backtest simulator that lived here was removed (§6.102) and is parked on branch `park/backtest-daily`; its findings are `HANDOFF_HISTORY.md` §1.
 - **Cockpit:** `cockpit/` — see the module map in §6. Deployment in `deploy/` (`deploy.sh`, `install-units.sh`, `units/`, `PI_SETUP.md`).
-- **Weekend hunt:** `hunt/` — deterministic Step-3 review pipeline (`pipeline`, `report`, `news`, `reviewer`; `charts` and the CLI stay off the Pi); `reviewer` answers a fixed form per ticker from the detector's numbers (`cockpit/base_read.py`, §6.109; Claude's answers stay behind `--reviewer claude`, §6.106) and code decides the verdict; the `/weekend-hunt` skill reads the catalysts and writes the narrative. `bench` keeps the hand benchmark (`tests/fixtures/hand_bench/`, §6.113; the CLI's `bench-add`, `bench-draw`, `bench-score`, `bench-merge`), and `pipeline.payload_from_frame` re-reads a frozen frame with the scan's own steps. Saved scans for it sit in `data/cockpit/scans/` (not in git); the Hand Bench page's answers in `data/cockpit/bench/` (not in git, §6.114). `scripts/hunt/` (repo root) holds the PC side (§8): `weekend_hunt.ps1` (one run), `hunt.sh` (the env wrapper), `pull_scan.sh` / `push_result.sh` (scan down, result up), `hunt_poller.ps1` + `pi_request.sh` (requests), `register_task.ps1` + `hidden.vbs` (the tasks and their windowless launch), and the unattended review's prompt and allowlist. The cockpit's `pages/4_Weekend_Hunt.py` reviews a pushed run; `pages/5_Hand_Bench.py` (with `cockpit/bench_view.py`) labels the benchmark.
+- **Weekend hunt:** `hunt/` — the weekly pipeline (`pipeline`, `shortlist`, `report`, `news`; `charts` and the CLI stay off the Pi): `pipeline` turns the scan into the Tier A candidates and their numbers; `shortlist` picks the charts the Triage tab shows and reads the user's decisions (§6.128–§6.132); `report` builds `report.html`; the `/weekend-hunt` skill reads the catalysts and writes the narrative. Nothing in it judges a chart (§6.134). `bench` keeps the hand benchmark (`tests/fixtures/hand_bench/`, §6.113; the CLI's `bench-add`, `bench-draw`, `bench-score`, `bench-merge`), and `pipeline.payload_from_frame` re-reads a frozen frame with the scan's own steps. Saved scans for it sit in `data/cockpit/scans/` (not in git); the Hand Bench page's answers in `data/cockpit/bench/` and the Triage tab's decisions in `data/cockpit/hunt/decisions.csv` (neither in git). `scripts/hunt/` (repo root) holds the PC side (§8): `weekend_hunt.ps1` (one run), `hunt.sh` (the env wrapper), `pull_scan.sh` / `push_result.sh` (scan down, result up), `hunt_poller.ps1` + `pi_request.sh` (requests), `register_task.ps1` + `hidden.vbs` (the tasks and their windowless launch), and the unattended run's prompt and allowlist. The cockpit's `pages/4_Weekend_Hunt.py` shows a pushed run and takes the user's Triage answers; `pages/5_Hand_Bench.py` (with `cockpit/bench_view.py`) labels the benchmark.
 - **Method:** `SEPA_METHODOLOGY.md` — the books' rules for sessions, with a rule-to-code map (§9 of that file) and the deviations; `minervini_sepa_system.md` is the user-facing guide the app renders. A rule change updates both, plus the ledger in `HANDOFF_HISTORY.md`.
 - **History:** `HANDOFF_HISTORY.md` — the research record (§1, §3, §5), the change ledger (§11) and parked ideas.
 - **Tests:** `tests/test_cockpit.py` (runner) + `tests/cockpit/` · `tests/test_hunt.py` · `tests/test_momentum_lib.py`. Run as plain scripts. **Only the first two gate** — the parked-track suite runs in neither CI nor `deploy.sh`.

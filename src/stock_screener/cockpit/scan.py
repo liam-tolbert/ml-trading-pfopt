@@ -9,7 +9,7 @@ Steps:
   Step 1  the book's eight criteria: the ``minervini_screener`` template's seven price
           criteria plus an RS rating >= RS_FLOOR -> required (the candidate list)
   Step 2  fundamentals summary                 -> highlight (badges + pass-count)
-  Step 3  detect_vcp (cockpit ZigZag detector) -> hint for the chart (not required by default)
+  Step 3  detect_vcp (cockpit VCP detector) -> hint for the chart (not required by default)
   Step 4  detect_breakout + calculate_stop_loss-> advisory entry levels
   Regime  analyze_spy_trend + market_breadth   -> market-conditions banner
 """

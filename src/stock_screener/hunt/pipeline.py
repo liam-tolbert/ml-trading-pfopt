@@ -1,9 +1,9 @@
 """Deterministic core of the weekend hunt.
 
-Turns the cockpit's last completed scan into the state the /weekend-hunt skill works
-from: candidate diagnostics, verdict bookkeeping and the mechanical gates. The scan is
-read-only here. Keeping it fresh is scan_worker's job; cockpit-eod rebuilds it every
-weekday evening.
+Turns the cockpit's last completed scan into the state the weekly shortlist
+(``shortlist.py``) and the report work from: the candidates and their diagnostics, and
+the entry rules as checks on a diagnostics row. The scan is read-only here. Keeping it
+fresh is scan_worker's job; cockpit-eod rebuilds it every weekday evening.
 
 The entry rules are named constants. Their sources:
 
@@ -15,13 +15,12 @@ The entry rules are named constants. Their sources:
 """
 from __future__ import annotations
 
-import csv
 import datetime as _dt
 import json
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 import numpy as np
 import pandas as pd
@@ -52,17 +51,8 @@ FULL_POSITION_PCT = 0.05
 # hunt MUST enforce the same entry rules as the daily trigger job.
 HUNT_DIR = CACHE_DIR / "hunt"
 
+# The user's verdict on a benchmark chart (``bench.py``); PASS- is a setup with caveats.
 VERDICTS = ("PASS", "PASS-", "FAIL")
-
-# The codes a verdict note starts with, keyed by the verdict they belong to. A FAIL names
-# one book disqualifier (SEPA_METHODOLOGY §4); a PASS- names one or more caveats.
-NOTE_CODES = {
-    "FAIL": ("DQ:expanding", "DQ:distribution", "DQ:bronco", "DQ:v-shape",
-             "DQ:below-200", "DQ:no-base"),
-    "PASS-": ("CAV:loose", "CAV:no-dryup", "CAV:thin", "CAV:gaps", "CAV:pivot",
-              "CAV:late"),
-    "PASS": ("OK",),
-}
 
 
 class HuntError(RuntimeError):
@@ -133,8 +123,8 @@ def payload_from_frame(t: str, df: pd.DataFrame, rs: int,
 
     ``old`` is that day's scan payload, when there is one: its fundamentals, earnings,
     reaction and Bollinger reads are kept. Without it they are None and F is 0. ``depth``
-    and ``depth_vs_spy`` are always None, because they need SPY's frame. Neither the tier
-    nor the rules verdict reads them. Raises HuntError when ``df`` has under 200 bars."""
+    and ``depth_vs_spy`` are always None, because they need SPY's frame. The tier does
+    not read them. Raises HuntError when ``df`` has under 200 bars."""
     from src.stock_screener.cockpit import scan as sc
     from src.stock_screener.cockpit.advisories import book_tightening, volume_dryup
     chain = sc.template_chain(df)
@@ -201,7 +191,7 @@ def load_equity(path: Optional[Path] = None,
 
 
 def step3_summary(dryup: Optional[dict]) -> str:
-    """The review sheet's and report's short Step-3 read, e.g. ``'DU 0.62x/2'``: the final
+    """The chart sheet's and report's short Step-3 read, e.g. ``'DU 0.62x/2'``: the final
     tight area's volume over its 50-day average / near-silent days. Empty when unknown."""
     if not dryup:
         return ""
@@ -210,7 +200,7 @@ def step3_summary(dryup: Optional[dict]) -> str:
 
 def diagnostics(bundle: ScanBundle, cand: pd.DataFrame,
                 equity: Optional[float] = None) -> pd.DataFrame:
-    """One row per candidate in ``cand``, with every column the review, gates and report read.
+    """One row per candidate in ``cand``, with every column the shortlist, the report and the cockpit read.
 
     Derived from the scan payloads alone; nothing is fetched. ``equity`` sizes a full
     position; without it ``full_position_usd`` and ``size_capped`` are None.
@@ -316,190 +306,20 @@ def _earnings_blocked(earnings_in) -> bool:
         return False
 
 
-def gates(diag: pd.DataFrame, verdicts: Dict[str, dict], min_fund: int = 0) -> dict:
-    """Mechanical gates over the names ``verdicts`` marks PASS.
-
-    ``min_fund`` is chosen per run. It filters the gates only and MUST NOT be applied to
-    the review. Returns row lists keyed ``buy_zone``, ``approaching``, ``below``,
-    ``past_entry``, ``earnings_blocked`` and ``volume_confirmed``, plus ``min_fund``. An
-    earnings-blocked name is in no other list. The four zone lists are sorted by quality,
-    best first."""
-    out = {"buy_zone": [], "approaching": [], "below": [], "past_entry": [],
-           "earnings_blocked": [], "volume_confirmed": [], "min_fund": min_fund}
-    for _, r in diag.iterrows():
-        v = verdicts.get(r["ticker"])
-        if not v or v["verdict"] != "PASS":
-            continue
-        if int(r["fund"]) < min_fund:
-            continue
-        row = {"ticker": r["ticker"], "vs_pivot_pct": float(r["vs_pivot_pct"]),
-               "fund": int(r["fund"]), "q": float(r["q"]), "rs": int(r["rs"])}
-        if _earnings_blocked(r["earnings_in"]):
-            out["earnings_blocked"].append({**row, "earnings_in": int(float(r["earnings_in"]))})
-            continue
-        b = bucket(row["vs_pivot_pct"])
-        out[b].append(row)
-        # Only a buy-zone name MAY be listed as confirmed. Past +5% it is a chase, however
-        # heavy the volume.
-        if (b == "buy_zone" and bool(r["breakout_today"])
-                and float(r["volume_ratio"]) >= VOL_CONFIRM_RATIO):
-            out["volume_confirmed"].append({**row, "volume_ratio": float(r["volume_ratio"])})
-    for k in ("buy_zone", "approaching", "below", "past_entry"):
-        out[k].sort(key=lambda x: -x["q"])
-    return out
+def volume_confirmed(row) -> bool:
+    """True when a diagnostics row is a volume-confirmed breakout: the close is in the buy
+    zone, it broke out today, and the day's volume is at least ``VOL_CONFIRM_RATIO`` times
+    its average. Past the buy zone a name is a chase, however heavy the volume. A missing
+    or unreadable number reads as not confirmed."""
+    try:
+        return (bucket(float(row["vs_pivot_pct"])) == "buy_zone"
+                and int(float(row["breakout_today"])) == 1
+                and float(row["volume_ratio"]) >= VOL_CONFIRM_RATIO)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
-def watchlist_audit(diag: pd.DataFrame, verdicts: Dict[str, dict]) -> List[dict]:
-    """One status card per watchlist name. A name not in ``diag`` (not Tier A, or under
-    the RS floor) gets state ``not_eligible``."""
-    by_t = {r["ticker"]: r for _, r in diag.iterrows()}
-    cards = []
-    for t in _watchlist_tickers():
-        r = by_t.get(t)
-        if r is None:
-            cards.append({"ticker": t, "state": "not_eligible",
-                          "note": "not Tier A with RS >= %d in this scan" % MIN_RS})
-        else:
-            v = verdicts.get(t) or {}
-            cards.append({"ticker": t, "state": v.get("verdict", "unreviewed"),
-                          "note": v.get("notes", ""),
-                          "vs_pivot_pct": float(r["vs_pivot_pct"])})
-    return cards
-
-
-# ---- verdict bookkeeping (crash-safe: append batches, validate at the end) - #
 def hunt_dir(date: Optional[str] = None) -> Path:
     d = HUNT_DIR / (date or _dt.date.today().isoformat())
     d.mkdir(parents=True, exist_ok=True)
     return d
-
-
-def append_verdicts(path: Path, rows: List[dict]) -> int:
-    """Append ``rows`` ({ticker, verdict, notes}) to the verdict CSV at ``path``.
-
-    Raises HuntError, before writing anything, when a verdict is not in ``VERDICTS``.
-    Returns the number of rows appended."""
-    for r in rows:
-        if r.get("verdict") not in VERDICTS:
-            raise HuntError(f"bad verdict {r.get('verdict')!r} for {r.get('ticker')!r} "
-                            f"(must be one of {VERDICTS})")
-    new = not path.exists()
-    with open(path, "a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["ticker", "verdict", "notes"])
-        if new:
-            w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k, "") for k in ("ticker", "verdict", "notes")})
-    return len(rows)
-
-
-def parse_note_codes(verdict: str, notes: str) -> List[str]:
-    """Problems with the codes that open ``notes`` for ``verdict``; empty means valid.
-
-    The codes come before the first semicolon, comma-joined after one prefix or each with
-    its own (``CAV:loose,no-dryup; text`` or ``CAV:loose,CAV:no-dryup; text``). A note
-    with no semicolon is all codes."""
-    head = (notes or "").split(";", 1)[0].strip()
-    if not head:
-        return ["no code"]
-    codes, prefix = [], ""
-    for part in (x.strip() for x in head.split(",")):
-        if not part:
-            continue
-        if ":" in part:
-            prefix = part.split(":", 1)[0] + ":"
-            codes.append(part)
-        elif part == "OK":
-            codes.append(part)
-        else:
-            codes.append(prefix + part)
-    owner = {c: v for v, cs in NOTE_CODES.items() for c in cs}
-    problems = []
-    for c in codes:
-        if c not in owner:
-            problems.append(f"unknown code {c!r}")
-        elif owner[c] != verdict:
-            problems.append(f"{c} belongs to {owner[c]}, not {verdict}")
-    if verdict == "FAIL" and sum(c.startswith("DQ:") for c in codes) > 1:
-        problems.append("a FAIL names exactly one DQ: code")
-    return problems
-
-
-def append_batch(path: Path, batch: Path, diag: pd.DataFrame) -> int:
-    """Append the ``ticker,verdict,notes`` CSV at ``batch`` to the verdict CSV at ``path``.
-
-    Raises HuntError, before writing anything, when the batch is missing or lacks that
-    header, repeats a ticker, names a non-candidate, names a ticker ``path`` already
-    holds, carries a bad verdict, or has a note whose codes ``parse_note_codes`` rejects.
-    Returns the number of rows appended."""
-    if not batch.exists():
-        raise HuntError(f"{batch} not found.")
-    with open(batch, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames != ["ticker", "verdict", "notes"]:
-            raise HuntError(f"{batch} must start with the header `ticker,verdict,notes`.")
-        rows = list(reader)
-    tickers = [r["ticker"] for r in rows]
-    have, expected = set(read_verdicts(path)), set(diag["ticker"])
-    problems = ([f"{t}: repeated in the batch" for t in sorted({t for t in tickers
-                                                                if tickers.count(t) > 1})]
-                + [f"{t}: not a candidate" for t in sorted(set(tickers) - expected)]
-                + [f"{t}: already has a verdict" for t in sorted(set(tickers) & have)]
-                + [f"{r['ticker']}: {q}" for r in rows if r.get("verdict") in VERDICTS
-                   for q in parse_note_codes(r["verdict"], r.get("notes", ""))])
-    if problems:
-        raise HuntError(f"{batch} rejected, nothing written — " + "; ".join(problems))
-    return append_verdicts(path, rows)
-
-
-def read_verdicts(path: Path) -> Dict[str, dict]:
-    if not path.exists():
-        return {}
-    with open(path, newline="", encoding="utf-8") as f:
-        return {r["ticker"]: r for r in csv.DictReader(f)}
-
-
-def validate_verdicts(path: Path, diag: pd.DataFrame) -> List[str]:
-    """Check that ``path`` holds exactly one valid verdict per candidate in ``diag``.
-
-    Returns the problems found; an empty list means clean."""
-    problems: List[str] = []
-    seen: Dict[str, int] = {}
-    if path.exists():
-        with open(path, newline="", encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                seen[r["ticker"]] = seen.get(r["ticker"], 0) + 1
-                if r["verdict"] not in VERDICTS:
-                    problems.append(f"{r['ticker']}: bad verdict {r['verdict']!r}")
-    expected = set(diag["ticker"])
-    for t in sorted(expected - set(seen)):
-        problems.append(f"{t}: missing verdict")
-    for t in sorted(set(seen) - expected):
-        problems.append(f"{t}: verdict for a non-candidate")
-    for t, n in sorted(seen.items()):
-        if n > 1:
-            problems.append(f"{t}: {n} verdicts (want 1)")
-    return problems
-
-
-def compare_verdicts(a: Dict[str, dict], b: Dict[str, dict]) -> dict:
-    """How two reviews of the same charts agree (``read_verdicts`` results).
-
-    Returns the shared ticker count, overall agreement, agreement on the tickers either
-    review called PASS- or FAIL, and each changed ticker with both verdicts and notes.
-    Agreement is a percentage, or None with nothing to compare."""
-    shared = sorted(set(a) & set(b))
-    same = [t for t in shared if a[t]["verdict"] == b[t]["verdict"]]
-    line = [t for t in shared if {a[t]["verdict"], b[t]["verdict"]} & {"PASS-", "FAIL"}]
-
-    def pct(n, d):
-        return round(100.0 * n / d, 1) if d else None
-    return {
-        "shared": len(shared),
-        "agree_pct": pct(len(same), len(shared)),
-        "pass_minus_or_fail": {"n": len(line),
-                               "agree_pct": pct(sum(t in same for t in line), len(line))},
-        "changed": [{"ticker": t, "a": a[t]["verdict"], "b": b[t]["verdict"],
-                     "a_notes": a[t].get("notes", ""), "b_notes": b[t].get("notes", "")}
-                    for t in shared if t not in same],
-    }
