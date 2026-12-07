@@ -318,40 +318,6 @@ def test_step3_reads_on_benchmark():
         for lab in ("YES", "NO")))
 
 
-def test_zigzag_fast_parity():
-    """_zigzag_pivots (plain-float hot path) returns EXACTLY the reference
-    implementation's pivots — same indices, prices, kinds — across all 200 benchmark
-    fixtures at a threshold grid around the one detect_vcp uses, plus seeded
-    random walks. This is the ship-gate for the vcp.py fast path."""
-    import numpy as np
-    import pandas as pd
-    from vcp_labels import LABELS, fixture_filename
-
-    from src.stock_screener.cockpit.vcp import _zigzag_pivots, _zigzag_pivots_ref
-
-    thresholds = (0.02, 0.03, 0.05, 0.08, 0.12)
-    fdir = ROOT / "tests" / "fixtures" / "vcp_bench"
-    checked = 0
-    for t in LABELS:
-        df = pd.read_parquet(fdir / fixture_filename(t))
-        high = df["High"].to_numpy()[-325:]
-        low = df["Low"].to_numpy()[-325:]
-        for thr in thresholds:
-            assert _zigzag_pivots(high, low, thr) == _zigzag_pivots_ref(high, low, thr), \
-                (t, thr)
-            checked += 1
-    rng = np.random.default_rng(0)
-    for _ in range(25):
-        mid = 100.0 + np.cumsum(rng.normal(0, 1.5, 325))
-        high = mid + rng.uniform(0.0, 2.0, 325)
-        low = mid - rng.uniform(0.0, 2.0, 325)
-        for thr in thresholds:
-            assert _zigzag_pivots(high, low, thr) == _zigzag_pivots_ref(high, low, thr)
-            checked += 1
-    assert checked >= 1000, checked
-
-
-
 # ---- the detector's descriptive reads (swings.py, vcp._reads) ----------------------- #
 def test_tight_area_states():
     """The final area is read from the last bars alone: tight from 5 bars inside the
@@ -382,8 +348,10 @@ def test_tight_area_states():
 
 
 def test_vcp_reads_describe_the_base():
-    """detect_vcp returns the base's top, its final area and one ZigZag pass over the
-    base, without changing its tier."""
+    """detect_vcp returns the base's top, its final area and the breakout bar, without
+    changing its tier. Until §6.135 it also returned a ZigZag pass over the base
+    (`zz_legs`, `swings_disagree`, `recoveries`) and a V read (`v_shape`); only the rules
+    review, removed in §6.134, read them."""
     from src.stock_screener.cockpit.vcp import detect_vcp
 
     df = _lin_series([(100, 150), (10, 126), (8, 148), (10, 131.7), (8, 146),
@@ -392,12 +360,9 @@ def test_vcp_reads_describe_the_base():
     assert v["tier"] == "A" and v["pivot_price"] == 150.0, (v["tier"], v["pivot_price"])
     assert v["final_area"] == "tight" and v["area_high"] == 143.0, (v["final_area"], v["area_high"])
     assert v["breakout_bar_date"] is None
-    assert [round(g["drawdown_pct"]) for g in v["zz_legs"]] == [16, 11, 7, 5], v["zz_legs"]
-    assert v["swings_disagree"] is False
     assert v["first_leg_pct"] == v["contractions"][0]["drawdown_pct"]
     assert v["final_leg_pct"] == v["contractions"][-1]["drawdown_pct"]
-    assert len(v["recoveries"]) == 4 and all(f > 0 and r > 0 for f, r in v["recoveries"])
-    assert v["v_shape"]["flag"] is False
+    assert not {"zz_legs", "swings_disagree", "recoveries", "v_shape"} & set(v)
 
     ext = _ohlc_series([(60, 150), (10, 138), (8, 149), (8, 141.8), (8, 150),
                         (8, 145.5), (15, 175)])
@@ -405,27 +370,6 @@ def test_vcp_reads_describe_the_base():
     assert e["tier"] == "B" and e["breakout_bar_date"] is not None, e["pattern_details"]
     assert e["breakout_bar_date"] < ext.index[-1]
     assert e["area_high"] is not None and e["area_high"] < e["pivot_price"] * 1.02
-
-
-def test_vcp_reads_flag_an_earlier_wider_swing():
-    """A swing deeper than the one before it, earlier than the newest two, is what the
-    selected legs can leave out: the read flags it for the user. A wider newest swing is
-    the form's own answer, not this flag."""
-    from src.stock_screener.cockpit.vcp import _reads
-
-    def reads(df, legs):
-        h, lo, c = (df[k].to_numpy(dtype=float) for k in ("High", "Low", "Close"))
-        return _reads(h, lo, c, df.index, [(p, t, d, 100.0) for p, t, d in legs], 100.0, 0.035)
-
-    df = _lin_series([(40, 100), (6, 90), (6, 100), (6, 95), (6, 100), (6, 88),
-                      (6, 100), (6, 96), (6, 99)], start=80.0)
-    r = reads(df, [(40, 46, 10.0), (76, 82, 4.0)])
-    assert [round(g["drawdown_pct"]) for g in r["zz_legs"]] == [10, 5, 12, 4], r["zz_legs"]
-    assert r["swings_disagree"] is True
-    calm = _lin_series([(40, 100), (6, 90), (6, 100), (6, 95), (6, 100), (6, 96),
-                        (6, 99)], start=80.0)
-    assert reads(calm, [(40, 46, 10.0), (64, 70, 4.0)])["swings_disagree"] is False
-    assert reads(calm, [])["zz_legs"] == []
 
 
 def test_typical_day_window_matches_dead_tape():

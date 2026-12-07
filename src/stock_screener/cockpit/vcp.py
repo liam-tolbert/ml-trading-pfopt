@@ -9,9 +9,7 @@ How it reads a chart (the readers are in ``swings.py``):
 2. Inside each segment a walk finds the legs: from the top, the lowest low before price
    trades above that top again, then the next high that price pulls back at least
    ``THR_MIN_TIGHT`` from, and so on. These legs are the ``contractions``.
-3. One ZigZag pass at ``THR_FIXED_TIGHT`` over the base gives every swing. It is the
-   only reader that sees a pullback deeper than the one before, which the walk merges.
-4. The final tight area is read on its own from the last bars before any breakout,
+3. The final tight area is read on its own from the last bars before any breakout,
    because a swing reader set wide enough for the early base cannot see a 3% squeeze.
 
 Design goal: a first-pass filter that lets borderline cases through rather than miss real ones. It MUST
@@ -34,7 +32,7 @@ from .indicators import relative_measured_volatility, true_range_pct
 
 # --- Settings. Change one only with a reason fixed before it is measured on the user's
 # hand-judged hunt charts (HANDOFF §2, §12). --- #
-THR_FIXED_TIGHT = 0.035    # the ZigZag reader's reversal size: still sees quiet bases' 4-6% legs
+THR_FIXED_TIGHT = 0.035    # returned as ``zz_threshold`` when the caller gives no ``thr``
 THR_MIN_TIGHT = 0.02       # a pullback shallower than this is not a leg, and no swing high
 TIGHTEN_MIN_PCT = 60.0     # is_vcp minimum on the 0-100 tightening-quality score
 MIN_CONTRACTIONS = 2
@@ -63,7 +61,6 @@ DEAD_TAPE_MEDIAN_TR = 0.010  # … median daily true range below 1% = a stock th
 BUY_ZONE_PCT = 0.10        # tier A allows price up to this far above the base top. A tier
                            # tolerance, never an entry bound (the buy zone is doctrine's).
 NEAR_PIVOT_BAND = 0.10     # …and no more than this far below it
-EXPAND_RATIO = 1.10        # a pullback is wider only when deeper than this × the one before
 VOLUME_BEFORE_BARS = 20    # a leg's volume is compared with this many bars before its peak
 
 # The final tight area (swings.tight_area). The books put the last contraction at a few
@@ -72,19 +69,6 @@ AREA_RANGE_PCT = 0.08
 AREA_MIN_BARS = 3
 AREA_TIGHT_BARS = 5
 AREA_MAX_BARS = 10
-
-# A V-shaped recovery, fixed in HANDOFF_HISTORY §6.109 before it was measured: the base's
-# deepest leg at least V_MIN_DEPTH_PCT, then a climb back to within V_REACH_PCT of the top
-# with no pullback of THR_MIN_TIGHT lasting MIN_LEG_BARS, in at most V_SPEED × the bars of
-# the fall.
-V_MIN_DEPTH_PCT = 15.0
-V_REACH_PCT = 0.03
-V_SPEED = 0.5
-
-
-# Kept under their old names: tests and older callers import them from here.
-_zigzag_pivots = swings.zigzag_pivots
-_zigzag_pivots_ref = swings.zigzag_pivots_ref
 
 
 def _empty(reason: str) -> Dict[str, any]:
@@ -100,8 +84,7 @@ def _empty(reason: str) -> Dict[str, any]:
 
 def _no_reads() -> dict:
     return {'area_high': None, 'final_area': 'not_formed', 'area_bars': 0,
-            'breakout_bar_date': None, 'swings_disagree': False, 'zz_legs': [],
-            'recoveries': [], 'v_shape': None}
+            'breakout_bar_date': None}
 
 
 def _walk_legs(high, low, close) -> List[tuple]:
@@ -148,30 +131,6 @@ def _select_base(legs: List[tuple], idx, max_contractions: int):
     return sel, violations
 
 
-def _v_shape(high, low, sel, pivot: float) -> Optional[dict]:
-    """The V read on the base's deepest leg: ``{depth_pct, fall_bars, rise_bars, paused,
-    flag}``. ``rise_bars`` and ``paused`` are None when price never got back to within
-    ``V_REACH_PCT`` of the top. None without legs."""
-    if not sel:
-        return None
-    p, t, depth = max(sel, key=lambda g: g[2])[:3]
-    fall = t - p
-    reach = np.flatnonzero(high[t + 1:] >= pivot * (1.0 - V_REACH_PCT))
-    if not len(reach):
-        return {'depth_pct': round(depth, 1), 'fall_bars': int(fall), 'rise_bars': None,
-                'paused': None, 'flag': False}
-    j = t + 1 + int(reach[0])
-    paused = False
-    if j - t >= MIN_LEG_BARS:
-        run = np.maximum.accumulate(high[t:j + 1])
-        dd = 1.0 - low[t + MIN_LEG_BARS:j + 1] / run[:j + 1 - t - MIN_LEG_BARS]
-        paused = bool(np.any(dd >= THR_MIN_TIGHT))
-    rise = j - t
-    flag = bool(depth >= V_MIN_DEPTH_PCT and not paused and rise <= V_SPEED * fall)
-    return {'depth_pct': round(depth, 1), 'fall_bars': int(fall), 'rise_bars': int(rise),
-            'paused': paused, 'flag': flag}
-
-
 def _leg_volume_ratio(vol, p: int, t: int) -> float:
     """Mean volume over the leg over the mean of the ``VOLUME_BEFORE_BARS`` bars before its
     peak; 1.0 when either is unknown."""
@@ -197,17 +156,12 @@ def detect_vcp(price_data: pd.DataFrame, current_price: float, phase_info: Dict,
     - ``area_high``, ``final_area`` ('tight' | 'loose' | 'not_formed'), ``area_bars``: the
       final tight area before any breakout. The books' pivot is its high;
     - ``breakout_bar_date``: the first close above ``pivot_price`` after the last leg, or None;
-    - ``zz_legs``: the ZigZag reader's legs over the base, each {peak_date, trough_date,
-      peak_price, trough_price, drawdown_pct};
-    - ``swings_disagree``: True when the ZigZag sees a pullback, before the newest two,
-      more than ``EXPAND_RATIO`` × the one before it (the walk merges such a leg);
-    - ``recoveries``: ``[(fall_bars, rise_bars)]`` for each ZigZag low between two highs;
-    - ``first_leg_pct``, ``final_leg_pct``, ``violations`` and ``v_shape`` (``_v_shape``).
+    - ``first_leg_pct``, ``final_leg_pct`` and ``violations``.
 
-    ``thr`` is the ZigZag reader's reversal size (default ``THR_FIXED_TIGHT``). An
-    explicit value also skips the barely-moving check, so made-up test frames with
-    High = Low = Close stay usable. No frame or under 40 bars returns an empty tier-C
-    result."""
+    An explicit ``thr`` skips the barely-moving check, so made-up test frames with
+    High = Low = Close stay usable. It is returned as ``zz_threshold`` (default
+    ``THR_FIXED_TIGHT``), which is None only in an empty result. No frame or under 40 bars
+    returns an empty tier-C result."""
     if price_data is None or len(price_data) < 40:
         return _empty('Insufficient data')
 
@@ -350,18 +304,18 @@ def detect_vcp(price_data: pd.DataFrame, current_price: float, phase_info: Dict,
         'first_leg_pct': depths[0] if depths else None,
         'final_leg_pct': depths[-1] if depths else None,
         'violations': violations,
-        **_reads(high, low, close, idx, sel, pivot_price, zz_thr),
+        **_reads(high, low, close, idx, sel, pivot_price),
     }
 
 
-def _reads(high, low, close, idx, sel, pivot_price, zz_thr) -> dict:
-    """The reads that describe the base without deciding its tier: the final area, the
-    breakout bar, the ZigZag reader and the V. Empty values without legs."""
+def _reads(high, low, close, idx, sel, pivot_price) -> dict:
+    """The reads that describe the base without deciding its tier: the final area and
+    the breakout bar. Empty values without legs."""
     out = _no_reads()
     if not sel:
         return out
     n = len(high)
-    start, last_trough = sel[0][0], sel[-1][1]
+    last_trough = sel[-1][1]
     above = np.flatnonzero(close[last_trough + 1:] > pivot_price)
     end = last_trough + 1 + int(above[0]) if len(above) else n
     if len(above):
@@ -372,18 +326,4 @@ def _reads(high, low, close, idx, sel, pivot_price, zz_thr) -> dict:
         min_bars=AREA_MIN_BARS, tight_bars=AREA_TIGHT_BARS, max_bars=AREA_MAX_BARS)
     out.update(final_area=state, area_bars=bars,
                area_high=round(area_high, 2) if area_high is not None else None)
-
-    piv = [(i + start, p, k) for i, p, k in swings.zigzag_pivots(high[start:end],
-                                                                 low[start:end], zz_thr)]
-    zz = swings.zigzag_legs(piv)
-    zz_depths = [(high[p] - low[t]) / high[p] * 100.0 for p, t in zz]
-    out['zz_legs'] = [{'peak_date': idx[p], 'trough_date': idx[t],
-                       'peak_price': float(high[p]), 'trough_price': float(low[t]),
-                       'drawdown_pct': round(d, 2)} for (p, t), d in zip(zz, zz_depths)]
-    out['swings_disagree'] = any(zz_depths[k] > EXPAND_RATIO * zz_depths[k - 1]
-                                 for k in range(1, len(zz_depths) - 1))
-    out['recoveries'] = [(int(b[0] - a[0]), int(c[0] - b[0]))
-                         for a, b, c in zip(piv, piv[1:], piv[2:])
-                         if a[2] == 'H' and b[2] == 'L' and c[2] == 'H']
-    out['v_shape'] = _v_shape(high, low, sel, pivot_price)
     return out

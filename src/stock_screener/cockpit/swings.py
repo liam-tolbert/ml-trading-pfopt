@@ -1,11 +1,9 @@
 """Swing readers for the VCP detector: plain numpy over one price window.
 
-Two readers look at the same bars. ``extremes_walk`` finds the base's legs: a swing
-high is a high that price pulls back at least the leg floor from before trading above
-it, and the leg's trough is the lowest low before price trades above that high again. It
-needs no reversal size beyond the floor every leg must clear. ``zigzag_pivots`` marks a
-swing once price reverses by a fixed fraction; ``vcp.detect_vcp`` runs it once over the
-base for the answers that compare one swing with the next.
+``extremes_walk`` finds the base's legs: a swing high is a high that price pulls back at
+least the leg floor from before trading above it, and the leg's trough is the lowest low
+before price trades above that high again. It needs no reversal size beyond the floor
+every leg must clear. ``tight_area`` reads the last bars before a breakout on their own.
 
 A segment runs from one breakout close (a close above every earlier high in the window)
 to the next. A base sits inside one segment, or across several whose tops stay close.
@@ -91,57 +89,6 @@ def extremes_walk(high: np.ndarray, low: np.ndarray, peak: Optional[int], end: i
             legs.append((h, t))
         h = next_peak(high, low, t + 1, end, min_depth)
     return legs
-
-
-def zigzag_pivots(high, low, thr: float) -> List[tuple]:
-    """Fast percentage ZigZag: :func:`zigzag_pivots_ref` fed plain-Python floats.
-    Indexing an ndarray one element at a time creates a new np.float64 on every access.
-    ``test_zigzag_fast_parity`` checks it matches the reference version."""
-    return zigzag_pivots_ref(np.asarray(high).tolist(), np.asarray(low).tolist(), thr)
-
-
-def zigzag_pivots_ref(high, low, thr: float) -> List[tuple]:
-    """Percentage ZigZag -> strictly alternating ``(index, price, kind)`` pivots, kind
-    'H' or 'L'.
-
-    A swing high is confirmed once price falls ``thr`` below the running high; a swing low
-    once it rises ``thr`` above the running low. Every 'H' is followed by an 'L', so every
-    down-leg has its trough below its peak. The final running extreme is appended as a
-    pivot not yet confirmed. Accepts any indexable sequence. Empty for fewer than 2 bars.
-    """
-    n = len(high)
-    piv: List[tuple] = []
-    if n < 2:
-        return piv
-    trend = 0                                  # 0 unknown, +1 up, -1 down
-    hi_i, hi_p = 0, high[0]
-    lo_i, lo_p = 0, low[0]
-    for i in range(1, n):
-        if trend >= 0 and high[i] > hi_p:
-            hi_i, hi_p = i, high[i]
-        if trend <= 0 and low[i] < lo_p:
-            lo_i, lo_p = i, low[i]
-        if trend == 0:
-            if low[i] <= hi_p * (1 - thr):
-                piv.append((hi_i, hi_p, 'H')); trend = -1; lo_i, lo_p = i, low[i]
-            elif high[i] >= lo_p * (1 + thr):
-                piv.append((lo_i, lo_p, 'L')); trend = 1; hi_i, hi_p = i, high[i]
-        elif trend > 0:
-            if low[i] <= hi_p * (1 - thr):
-                piv.append((hi_i, hi_p, 'H')); trend = -1; lo_i, lo_p = i, low[i]
-        else:
-            if high[i] >= lo_p * (1 + thr):
-                piv.append((lo_i, lo_p, 'L')); trend = 1; hi_i, hi_p = i, high[i]
-    if trend > 0:
-        piv.append((hi_i, hi_p, 'H'))
-    elif trend < 0:
-        piv.append((lo_i, lo_p, 'L'))
-    return piv
-
-
-def zigzag_legs(pivots: List[tuple]) -> List[Tuple[int, int]]:
-    """``[(peak_i, trough_i)]`` for each 'H' pivot directly followed by an 'L' pivot."""
-    return [(a[0], b[0]) for a, b in zip(pivots, pivots[1:]) if a[2] == 'H' and b[2] == 'L']
 
 
 def tight_area(high: np.ndarray, low: np.ndarray, close: np.ndarray, end: int,

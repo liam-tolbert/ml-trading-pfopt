@@ -85,7 +85,7 @@ the discipline.
 |---|---|
 | `data_feed.py` | yfinance layer: universe, price cache, incremental top-ups, fundamentals (yfinance quarters, estimates, holders; EDGAR facts and 8-K release dates) |
 | `scan.py` / `vcp.py` / `indicators.py` | the funnel, the VCP tier detector, RMV/BBWP/squeeze |
-| `swings.py` | the ZigZag and the final-area read the detector uses (§10) |
+| `swings.py` | the leg walk and the final-area read the detector uses (§10) |
 | `scan_worker.py` | background scan thread + process-wide result store (`last_scan.pkl`) |
 | `triggers.py` | pure trigger evaluation; `export.py` the watchlist store |
 | `trade.py` | Alpaca paper submit path, stops, the exposure gate, the journal + Loss Adjustment Exercise |
@@ -396,11 +396,8 @@ Constants and API facts that are expensive to rediscover. Change one only with a
   `pivot_price` (the base top, internal: the app's pivot is `_entry_levels`'s); the **final area**
   (`swings.tight_area`: the longest run of the last 3–10 bars before any breakout whose range
   is ≤ **8%** of the close; tight at ≥ **5** bars, loose under, not formed until 3 bars
-  follow the last trough); one **ZigZag at 3.5%** over the base (`zz_legs`, `recoveries`,
-  `swings_disagree` = an earlier swing more than **1.10×** the one before); the breakout bar;
-  `violations`; and the V read (`v_shape`). The rules review was the only reader of
-  `zz_legs`, `recoveries`, `swings_disagree` and `v_shape`; since §6.134 only tests read them
-  (§12).
+  follow the last trough); the breakout bar; and `violations`. The ZigZag pass over the
+  base and the V read went with the rules review, their only reader (§6.135).
 
 **`pct_to_pivot` sign convention:** negative = price ABOVE the pivot (into/past the buy zone);
 positive = BELOW it (not yet triggered). Sweet spot ≈ 0 to −5%; deeply negative = chasing.
@@ -597,10 +594,6 @@ scan. **IP/proxy rotation was raised and rejected** — ToS-violating and the wr
   `decisions.pi.csv`). They are new labels; scoring anything against them waits for a couple
   of months of them. The unattended run's allowlist could also deny edits to
   `decisions*.csv`; that is the user's change to make.
-- **Detector reads nothing uses (§6.134).** `vcp.py` still computes `zz_legs`,
-  `swings_disagree` (with `EXPAND_RATIO`), `recoveries` and `v_shape`; only the rules review
-  read them. Removing them changes no tier, but it is a detector change and waits for the
-  user's say.
 - The weekly `label-template` sample is parked on `park/label-template` (§6.111).
 - **The catalyst read is unscored (§6.104).** Every shown name carries a category, a
   sentiment and a summary from its headlines. Nothing yet says whether a named catalyst
