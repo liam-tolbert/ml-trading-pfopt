@@ -283,7 +283,8 @@ does, on the page's Triage tab (§6.134).
   and labelled) for the user's Yes / Watch / No. The chart opens on the base's own window
   (`bench_view.lookback_days`); a range picker widens it to 6 months, 1 year or every bar,
   daily or weekly (`triage_view.chart_days`, §6.136). A find box jumps to any shown name
-  (§6.138). Under the chart: the entry numbers, Step 2,
+  (§6.138). The chart comes from the latest scan, so a dotted white line marks the hunt's
+  day (§6.139). Under the chart: the entry numbers, Step 2,
   the catalyst and ⭐ Add to watchlist. Add saves no decision, and a decision adds nothing. The
   chart draws the pivot the hunt judged; when today's scan puts it ≥ 0.5% elsewhere a caption
   says so (`hunt_view.pivot_drift`). A name the latest scan no longer holds shows its quarter

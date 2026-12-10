@@ -274,13 +274,16 @@ with tab_triage:
                                  horizontal=True, label_visibility="collapsed",
                                  disabled=not has_bars)
             weekly = c_week.toggle("Weekly", key="tri_weekly", disabled=not has_bars,
-                                   help="Weekly bars. With Base, the whole history shows.")
+                                   help="Weekly bars. With Base, the whole history shows. "
+                                        "The dotted white line is the hunt's day: bars "
+                                        "after it are newer than your answer.")
             if has_bars:
                 tfig = build_chart(tt, tpay["df"], vcp=tpay.get("vcp"),
                                    levels=hunt_view.hunt_levels(drow, scan_lv),
                                    leg_lines=True, weekly=weekly,
                                    lookback_days=triage_view.chart_days(
-                                       rsel, weekly, tpay["df"], tpay))
+                                       rsel, weekly, tpay["df"], tpay),
+                                   day_line=triage_view.hunt_day(meta))
                 tfig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=24, t=30, b=6))
                 if drift:
                     tfig.add_hline(y=drift[0], row=1, col=1, line_dash="dot", line_width=1,

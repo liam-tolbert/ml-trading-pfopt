@@ -58,6 +58,13 @@ def queue(sl: pd.DataFrame) -> List[dict]:
     return shown.sort_values(["_r", "ticker"]).drop(columns="_r").to_dict("records")
 
 
+def hunt_day(meta: dict) -> Optional[pd.Timestamp]:
+    """The day of the hunt's scan, from ``meta["scan_time"]``: the last bar the hunt saw.
+    None when the time is missing or unreadable."""
+    day = pd.to_datetime(str(meta.get("scan_time") or "")[:10], errors="coerce")
+    return None if pd.isna(day) else day
+
+
 def find_labels(queue: List[dict], made: Dict[str, str]) -> Dict[str, str]:
     """``ticker -> label`` for the Triage tab's find box: the name's place in ``queue``,
     its ticker, and the user's call from ``made`` when it has one, e.g. ``'12 · EW · Watch'``."""

@@ -79,11 +79,15 @@ def build_chart(ticker: str, df: pd.DataFrame, vcp: Optional[dict] = None,
                 levels: Optional[dict] = None, show_overlays: bool = True,
                 weekly: bool = False, lookback_days: Optional[int] = None,
                 show_bollinger: bool = False, marks: Optional[list] = None,
-                leg_lines: bool = False) -> go.Figure:
+                leg_lines: bool = False, day_line=None) -> go.Figure:
     """Return a 3-row Plotly figure: candlestick + SMAs (top), volume, RMV (bottom).
 
     ``leg_lines`` draws each contraction as a peak-to-trough line with its depth at the
     trough, the way the hunt's chart sheets draw them.
+
+    ``day_line`` is a date. It draws a dotted white vertical line on the price row at that
+    day's bar: the last daily bar on or before it, and in the weekly view the week holding
+    that bar. Nothing is drawn when that bar is outside the window.
 
     ``marks`` are Step-3 chart markers, ``{"date", "pane": "price"|"volume", "text",
     "symbol", "color"}``: a price mark sits under that bar's low, a volume mark on top of
@@ -223,6 +227,18 @@ def build_chart(ticker: str, df: pd.DataFrame, vcp: Optional[dict] = None,
             fig.add_hline(y=tgt, line=dict(color="royalblue", dash="dot"),
                           annotation_text="target", annotation_position="top right",
                           annotation_bgcolor="rgba(255,255,255,0.6)", row=1, col=1)
+
+    if day_line is not None and len(d):
+        seen = df.index[df.index <= pd.Timestamp(day_line)]
+        if len(seen):
+            # The line MUST sit on a plotted bar: the rangebreaks hide any other date.
+            bar = d_full.index[min(d_full.index.searchsorted(seen[-1]), len(d_full) - 1)]
+            if bar >= d.index[0]:
+                fig.add_vline(x=bar, line=dict(color="white", dash="dot", width=1.4),
+                              row=1, col=1)
+                fig.add_annotation(x=bar, y=0, yref="y domain", yanchor="bottom",
+                                   text="hunt day", showarrow=False, font=dict(size=10),
+                                   bgcolor="rgba(255,255,255,0.6)", row=1, col=1)
 
     title = f"{ticker} — {'weekly' if weekly else 'daily'}"
     fig.update_layout(

@@ -12,10 +12,13 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
+
 from tests.cockpit._common import *  # noqa: F401,F403
 from tests.cockpit._common import ROOT, _rendered_text
 
 from src.stock_screener.cockpit import bench_view, cache, hunt_view, triage_view  # noqa: E402
+from src.stock_screener.cockpit.charts import build_chart  # noqa: E402
 from src.stock_screener.cockpit.export import load_watchlist  # noqa: E402
 from src.stock_screener.hunt import pipeline as pl  # noqa: E402
 from src.stock_screener.hunt import shortlist as sh  # noqa: E402
@@ -474,6 +477,47 @@ def test_triage_chart_range():
             at.button(key="tri_prev").click().run()
             assert at.radio(key="tri_range").value == "2Y / All", "the choice is kept"
             assert at.toggle(key="tri_weekly").value is True
+
+
+def _day_lines(fig: dict) -> list:
+    """The bar dates (``YYYY-MM-DD``) of a figure's dotted white vertical lines."""
+    return [str(s["x0"])[:10] for s in fig.get("layout", {}).get("shapes", [])
+            if s.get("line", {}).get("color") == "white"
+            and s.get("line", {}).get("dash") == "dot" and s.get("x0") == s.get("x1")]
+
+
+def test_triage_hunt_day_line():
+    """The Triage chart marks the hunt's day with a dotted white line. The chart is drawn
+    from the latest scan while Step 4 shows the hunt's numbers: on 2026-12-09 GFF's chart
+    read 18, 9, 6, 8 against the hunt's 12, 18, 9, 6, 4 of 2026-12-04, with nothing to show
+    which bars were newer than the user's answer. The user asked for the line."""
+    assert triage_view.hunt_day({"scan_time": "2026-12-04 16:40:23.3"}) == \
+        pd.Timestamp("2026-12-04")
+    assert triage_view.hunt_day({}) is None
+    assert triage_view.hunt_day({"scan_time": "soon"}) is None
+    df = _payload(100.0, 102.0)["df"]
+    fri = [x for x in df.index if x.dayofweek == 4][-3]
+    one = lambda **kw: _day_lines(json.loads(build_chart("AAA", df, **kw).to_json()))  # noqa: E731
+    assert one() == []
+    assert one(day_line=fri) == [str(fri.date())]
+    assert one(day_line=fri + pd.Timedelta(days=1)) == [str(fri.date())], \
+        "a Saturday: the last bar before it"
+    assert one(day_line=fri - pd.Timedelta(days=2), weekly=True) == [str(fri.date())], \
+        "weekly: the week holding the day"
+    assert one(day_line=df.index[-1] + pd.Timedelta(days=30)) == [str(df.index[-1].date())]
+    assert one(day_line=df.index[0], lookback_days=30) == [], "outside the window"
+    assert one(day_line=df.index[0] - pd.Timedelta(days=5)) == [], "before the first bar"
+    with _HuntDir() as h:
+        payload = _payload(100.0, 102.0)
+        with patch.object(hunt_view, "latest_payloads", return_value={h.shown[0]: payload}):
+            at = _apptest()
+            if at is None:
+                return
+            at.run()
+            assert not at.exception, at.exception
+            spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+            assert _day_lines(spec) == [str(payload["df"].index[-1].date())], \
+                "the fixture's scan is newer than its bars"
 
 
 def test_triage_find_box():
