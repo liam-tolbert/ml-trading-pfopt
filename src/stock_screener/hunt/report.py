@@ -363,7 +363,7 @@ def build_report(hunt_path: Path) -> Path:
         n_shown=len(shown), n_hidden=len(sl_rows) - len(shown),
         n_yes=sum(1 for r in shown if calls.get(r["ticker"]) == "yes"),
         zone_max=f"{pl.BUY_ZONE_MAX_PCT:.0f}", appr_min=f"{abs(pl.APPROACH_MIN_PCT):.0f}",
-        look_below=f"{abs(sh.LOOK_BELOW_PCT):.0f}", no_weeks=sh.NO_EXPIRY_WEEKS,
+        look_below=f"{abs(sh.LOOK_BELOW_PCT):.0f}",
         vol_ratio=f"{pl.VOL_CONFIRM_RATIO:.1f}", ern_days=pl.EARNINGS_BLOCK_DAYS,
         n_conf=len(confirmed),
         conf_line=(", ".join(_esc(t) for t in confirmed) if confirmed
@@ -534,8 +534,8 @@ th.n {{ text-align:right; }}
 
   <h2>How to read this</h2>
   <p class="method">The shortlist cuts Tier&nbsp;A by position and timing only. A name is hidden when it closed
-  under its 200-day during the base, is over {zone_max}% past its pivot or over {look_below}% below it, has
-  earnings within {ern_days} days, or got your No on the same base in the last {no_weeks} weeks. Whether a
+  under its 200-day during the base, is over {zone_max}% past its pivot or over {look_below}% below it, or has
+  earnings within {ern_days} days. Your Yes, Watch and No hide nothing. Whether a
   chart is a setup is your call, on the cockpit&rsquo;s Triage tab. Buy zone = pivot to +{zone_max}% (no
   chasing); approaching = within {appr_min}% below the pivot; volume confirmed = a close in the buy zone,
   above the pivot, on &ge;{vol_ratio}&times; average volume. Step-4 &mdash; entries, stops, sizing &mdash;

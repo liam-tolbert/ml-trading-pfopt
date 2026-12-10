@@ -3,15 +3,14 @@ timing, never by the code's read of the base (docs/plans/2026-11-30-weekly-short
 
 Every Tier A name with RS at least ``pipeline.MIN_RS`` gets one row. A name is left out,
 in this order, for a measured fail (a close below the 200-day during the base,
-``below_200_from``), being past
-the buy zone, being too far below the pivot, earnings, or an earlier No on an unchanged
-base. The rest are shown, ranked by distance to the pivot, then RS; with ``WEEKLY_CAP``
+``below_200_from``), being past the buy zone, being too far below the pivot, or
+earnings. The rest are shown, ranked by distance to the pivot, then RS; with ``WEEKLY_CAP``
 set, only that many. ``area_drift`` describes the final tight area and never changes what
 is shown.
 
 The user's Yes, Watch and No on shown names go to ``decisions.csv`` beside the dated hunt
 folders (the cockpit's Triage tab writes it); ``read_decisions`` reads it with the Pi's
-pulled copy. Only a No hides a name, under the rule in ``_seen``.
+pulled copy. They are a record of the user's calls: no answer hides a name.
 
 The score functions compare a replayed shortlist with the hand benchmark's labels. They
 are pure, so the CLI only reads files and prints.
@@ -19,24 +18,21 @@ are pure, so the CLI only reads files and prints.
 from __future__ import annotations
 
 import csv
-import datetime as _dt
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 import numpy as np
 import pandas as pd
 
-from src.stock_screener.cockpit.hunt_view import PIVOT_DRIFT_PCT
 from src.stock_screener.hunt import pipeline as pl
 
 LOOK_BELOW_PCT = -5.0     # further below, a name could not trigger within about a week
-NO_EXPIRY_WEEKS = 8       # a No never hides a name for good
 # None: no limit. The user wants every eligible name, as long as fewer than Tier A (§6.130).
 WEEKLY_CAP: Optional[int] = None
-REASONS = ("measured", "past", "below", "earnings", "seen", "cap")
+REASONS = ("measured", "past", "below", "earnings", "cap")
 REASON_LABEL = {"measured": "below the 200-day in the base", "past": "past the buy zone",
                 "below": "far below the pivot", "earnings": "earnings soon",
-                "seen": "your No", "cap": "over the limit"}
+                "cap": "over the limit"}
 REAL_MISS = ("cap",)      # the others come back later, cannot be bought, or are wanted out
 COME_BACK = ("below", "earnings")   # reasons a hidden name is expected to return from
 LOST_MAX_SHARE = 0.25     # Claude's pre-registered choice; the user can overrule it (§6.130)
@@ -133,27 +129,7 @@ def area_drift(df: pd.DataFrame, vcp: Optional[dict]) -> str:
     return "drifting" if in_bottom_third and last < first else "pausing"
 
 
-def _seen(row: dict, decisions: Optional[pd.DataFrame], today: _dt.date) -> bool:
-    """A No for this ticker, under ``NO_EXPIRY_WEEKS`` old, on a pivot within
-    ``PIVOT_DRIFT_PCT`` of today's and the same leg count."""
-    if decisions is None or decisions.empty:
-        return False
-    d = decisions[(decisions["ticker"] == row["ticker"]) & (decisions["decision"] == "no")]
-    pivot, legs = _num(row.get("pivot")), _num(row.get("n_legs"))
-    for r in d.to_dict("records"):
-        when = pd.Timestamp(r["hunt_date"]).date()
-        if (today - when).days >= 7 * NO_EXPIRY_WEEKS or (today - when).days < 0:
-            continue
-        p0, l0 = _num(r.get("pivot")), _num(r.get("n_legs"))
-        if None in (pivot, p0, legs, l0) or p0 == 0:
-            continue
-        if abs(pivot / p0 - 1.0) * 100.0 <= PIVOT_DRIFT_PCT + 1e-9 and int(legs) == int(l0):
-            return True
-    return False
-
-
 def shortlist(diag: pd.DataFrame, below_200: Optional[Dict[str, bool]] = None,
-              decisions: Optional[pd.DataFrame] = None, today: Optional[_dt.date] = None,
               areas: Optional[Dict[str, tuple]] = None) -> pd.DataFrame:
     """One row per name in ``diag`` (the Tier A, RS-floor names), ``SHORTLIST_COLUMNS``,
     shown names first in rank order, then the rest by reason.
@@ -161,10 +137,8 @@ def shortlist(diag: pd.DataFrame, below_200: Optional[Dict[str, bool]] = None,
     ``diag`` needs ``ticker``, ``vs_pivot_pct``, ``rs``, ``pivot``, ``n_legs`` and
     ``earnings_in``; a name with no distance to its pivot counts as ``below``.
     ``below_200`` is ``below_200_from``'s result: a ticker that is True there is
-    ``measured``. ``decisions`` has ``DECISION_COLUMNS``;
-    ``today`` dates it (default: today). ``areas`` is ``ticker -> (final_area,
-    area_drift)``; a missing ticker reads as not formed."""
-    today = today or _dt.date.today()
+    ``measured``. ``areas`` is ``ticker -> (final_area, area_drift)``; a missing ticker
+    reads as not formed."""
     areas = areas or {}
     below_200 = below_200 or {}
     rows, eligible = [], []
@@ -179,8 +153,6 @@ def shortlist(diag: pd.DataFrame, below_200: Optional[Dict[str, bool]] = None,
             reason = "below"
         elif pl._earnings_blocked(r.get("earnings_in")):
             reason = "earnings"
-        elif _seen(r, decisions, today):
-            reason = "seen"
         else:
             reason = ""
         fa, drift = areas.get(t, ("not_formed", "not_formed"))
@@ -299,16 +271,6 @@ def pass_marks(weeks: Dict[str, dict], followed: List[dict]) -> dict:
             "yes_rate_shown": round(100 * y_s / n_s, 1) if n_s else None,
             "yes_rate_out": round(100 * y_o / n_o, 1) if n_o else None,
             "result": "pass" if load_ok and lost_ok else "fail"}
-
-
-def carry_decisions(sl: pd.DataFrame, yes: tuple, hunt_date: str) -> pd.DataFrame:
-    """The carry-over replay's decisions from one week: a ``no`` for every shown name
-    whose label is not a Yes, with that week's pivot and leg count."""
-    s = sl[(sl["shown"] == 1) & (sl["label"].fillna("") != "") & ~sl["label"].isin(yes)]
-    return pd.DataFrame([{"ticker": r["ticker"], "hunt_date": hunt_date, "decision": "no",
-                          "pivot": r["pivot"], "n_legs": r["n_legs"],
-                          "decided_at": hunt_date} for r in s.to_dict("records")],
-                        columns=DECISION_COLUMNS)
 
 
 def _num(v) -> Optional[float]:

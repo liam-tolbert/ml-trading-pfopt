@@ -27,7 +27,6 @@ import streamlit as st  # noqa: E402
 import streamlit.components.v1 as components  # noqa: E402
 from streamlit.errors import StreamlitAPIException  # noqa: E402
 
-from src.stock_screener.cockpit import bench_view  # noqa: E402 (the chart window)
 from src.stock_screener.cockpit import hunt_view  # noqa: E402 (module import: tests can replace it)
 from src.stock_screener.cockpit import scan_worker  # noqa: E402
 from src.stock_screener.cockpit import triage_view  # noqa: E402
@@ -71,6 +70,10 @@ def _rerun_app() -> None:
 # ---- callbacks: a click MUST change state before the header renders ------------------ #
 def _tri_go(delta: int, n: int) -> None:
     st.session_state["tri_idx"] = (int(st.session_state.get("tri_idx", 0)) + delta) % n
+
+
+def _tri_pick(tickers: list) -> None:
+    st.session_state["tri_idx"] = tickers.index(st.session_state["tri_pick"])
 
 
 def _tri_cb(decision: str, row: dict, hunt_date: str, n: int) -> None:
@@ -184,14 +187,16 @@ with tab_triage:
         made = triage_view.decided(triage_view.load_decisions(), hunt_date)
         hid = triage_view.hidden_counts(sl)
         n_made = sum(1 for r in tq if r["ticker"] in made)
-        st.caption(f"{len(tq)} of {len(sl)} names shown · "
-                   + (("hidden: " + " · ".join(f"{k} {v}" for k, v in hid.items()) + " · ")
-                      if hid else "")
-                   + f"{n_made} of {len(tq)} answered",
-                   help="A name is hidden when it closed under its 200-day during the base, "
-                        "is over 5% past the pivot or over 5% below it, has earnings within "
-                        "21 days, or got your No on the same base in the last 8 weeks. Yes "
-                        "and Watch hide nothing; a No hides the name until its base changes.")
+        # The find box shares the count's row; it is filled once the current name is known.
+        c_count, c_find = st.columns([4.2, 1.6], vertical_alignment="center")
+        c_count.caption(
+            f"{len(tq)} of {len(sl)} names shown · "
+            + (("hidden: " + " · ".join(f"{k} {v}" for k, v in hid.items()) + " · ")
+               if hid else "")
+            + f"{n_made} of {len(tq)} answered",
+            help="A name is hidden when it closed under its 200-day during the base, "
+                 "is over 5% past the pivot or over 5% below it, or has earnings within "
+                 "21 days. Your Yes, Watch and No hide nothing.")
         if st.session_state.get("tri_msg"):
             st.error(st.session_state.pop("tri_msg"))
         if not tq:
@@ -204,6 +209,15 @@ with tab_triage:
             ti = int(st.session_state.get("tri_idx", 0)) % tn
             trow = tq[ti]
             tt = trow["ticker"]
+            tickers = [r["ticker"] for r in tq]
+            find = triage_view.find_labels(tq, made)
+            # Set before the box is drawn, so it follows Prev, Next and the three answers.
+            st.session_state["tri_pick"] = tt
+            c_find.selectbox("Find a ticker", tickers, key="tri_pick", on_change=_tri_pick,
+                             args=(tickers,), label_visibility="collapsed",
+                             format_func=find.get,
+                             help="Type to search the shown names by ticker, position or "
+                                  "your call.")
             drow = next((r for r in state.diag_rows if r["ticker"] == tt), trow)
             tnums = hunt_view.entry_numbers(drow)
             tvs = tnums["vs_pivot_pct"]
@@ -243,19 +257,30 @@ with tab_triage:
             area = triage_view.area_text(str(trow.get("final_area") or ""),
                                          str(trow.get("area_drift") or ""))
             ern, trs, tpiv = tnums["earnings_in"], tnums["rs"], tnums["pivot"]
-            st.caption(" · ".join([
+            tpay = hunt_view.latest_payloads().get(tt)
+            scan_lv = tpay.get("levels") if tpay is not None else None
+            drift = hunt_view.pivot_drift(drow, scan_lv)
+            has_bars = tpay is not None and tpay.get("df") is not None
+            # The range controls share the caption's row, so the chart starts no lower.
+            # They are disabled, not left out, for a name with no bars: a widget that is
+            # not drawn loses its value.
+            c_cap, c_range, c_week = st.columns([3.4, 2.6, 1], vertical_alignment="center")
+            c_cap.caption(" · ".join([
                 area,
                 "earnings n/a" if ern is None else f"earnings in {ern}d",
                 "RS n/a" if trs is None else f"RS {trs:.0f}",
                 "pivot n/a" if tpiv is None else f"pivot {tpiv:.2f}"]))
-            tpay = hunt_view.latest_payloads().get(tt)
-            scan_lv = tpay.get("levels") if tpay is not None else None
-            drift = hunt_view.pivot_drift(drow, scan_lv)
-            if tpay is not None and tpay.get("df") is not None:
+            rsel = c_range.radio("Chart range", triage_view.CHART_RANGES, key="tri_range",
+                                 horizontal=True, label_visibility="collapsed",
+                                 disabled=not has_bars)
+            weekly = c_week.toggle("Weekly", key="tri_weekly", disabled=not has_bars,
+                                   help="Weekly bars. With Base, the whole history shows.")
+            if has_bars:
                 tfig = build_chart(tt, tpay["df"], vcp=tpay.get("vcp"),
                                    levels=hunt_view.hunt_levels(drow, scan_lv),
-                                   leg_lines=True,
-                                   lookback_days=bench_view.lookback_days(tpay["df"], tpay))
+                                   leg_lines=True, weekly=weekly,
+                                   lookback_days=triage_view.chart_days(
+                                       rsel, weekly, tpay["df"], tpay))
                 tfig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=24, t=30, b=6))
                 if drift:
                     tfig.add_hline(y=drift[0], row=1, col=1, line_dash="dot", line_width=1,

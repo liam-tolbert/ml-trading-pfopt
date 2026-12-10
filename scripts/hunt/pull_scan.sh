@@ -57,8 +57,8 @@ else
     rm -f "$DEST/bench/answers.pi.csv" "$DEST/bench/answers.pi.csv.incoming"
     echo "pull_scan.sh: the Pi has no bench answers"
 fi
-# Yes, Watch and No from the Pi's Triage tab. `hunt shortlist` reads them, so a No hides
-# its name next week. The Pi's file is never changed from here.
+# Yes, Watch and No from the Pi's Triage tab. `hunt report` shows them beside each chart.
+# The Pi's file is never changed from here.
 mkdir -p "$DEST/hunt"
 if scp -q "${SSH_OPTS[@]}" "$PI:$REMOTE/hunt/decisions.csv" "$DEST/hunt/decisions.pi.csv.incoming" 2>/dev/null; then
     mv -f "$DEST/hunt/decisions.pi.csv.incoming" "$DEST/hunt/decisions.pi.csv"

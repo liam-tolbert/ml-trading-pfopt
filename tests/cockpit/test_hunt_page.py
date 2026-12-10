@@ -15,7 +15,7 @@ from unittest.mock import patch
 from tests.cockpit._common import *  # noqa: F401,F403
 from tests.cockpit._common import ROOT, _rendered_text
 
-from src.stock_screener.cockpit import cache, hunt_view, triage_view  # noqa: E402
+from src.stock_screener.cockpit import bench_view, cache, hunt_view, triage_view  # noqa: E402
 from src.stock_screener.cockpit.export import load_watchlist  # noqa: E402
 from src.stock_screener.hunt import pipeline as pl  # noqa: E402
 from src.stock_screener.hunt import shortlist as sh  # noqa: E402
@@ -429,6 +429,80 @@ def test_hunt_page_triage():
             assert made == {shown[0]: "no"}, made
             text = " ".join(str(m.value) for m in list(at.tabs[0].markdown))
             assert f"2 of {len(shown)} · **{shown[1]}**" in text, text[:400]
+
+
+def _candles(at) -> int:
+    """How many bars the page's chart draws."""
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    return len(next(t for t in spec["data"] if t["type"] == "candlestick")["x"])
+
+
+def test_triage_chart_range():
+    """The Triage chart opens on the base's own window and can be widened. Until
+    2026-12-09 it had no control: the bars were cut to the base window, 16 weeks for 41 of
+    the 63 names shown on 2026-12-04, so the run before the base could not be seen at all.
+    The user asked for a longer or adjustable chart."""
+    payload = _payload(100.0, 102.0)
+    df = payload["df"]
+    base = bench_view.lookback_days(df, payload)
+    assert triage_view.CHART_RANGES[0] == triage_view.RANGE_BASE
+    assert triage_view.chart_days("Base", False, df, payload) == base and base is not None
+    assert triage_view.chart_days("Base", True, df, payload) is None, "weekly: every bar"
+    assert triage_view.chart_days("6M", False, df, payload) == 180
+    assert triage_view.chart_days("1Y", True, df, payload) == 365
+    assert triage_view.chart_days("2Y / All", False, df, payload) is None
+    with _HuntDir() as h:
+        with patch.object(hunt_view, "latest_payloads", return_value={h.shown[0]: payload}):
+            at = _apptest()
+            if at is None:
+                return
+            at.run()
+            assert not at.exception, at.exception
+            assert at.radio(key="tri_range").value == "Base"
+            assert not at.radio(key="tri_range").disabled
+            in_base = _candles(at)
+            assert in_base < len(df), (in_base, len(df))
+            at.radio(key="tri_range").set_value("2Y / All").run()
+            assert not at.exception, at.exception
+            assert _candles(at) == len(df), "every daily bar"
+            at.toggle(key="tri_weekly").set_value(True).run()
+            assert not at.exception, at.exception
+            assert _candles(at) < in_base, "weekly bars"
+            at.button(key="tri_next").click().run()
+            assert not at.exception, at.exception
+            assert at.radio(key="tri_range").disabled, "a name with no bars"
+            at.button(key="tri_prev").click().run()
+            assert at.radio(key="tri_range").value == "2Y / All", "the choice is kept"
+            assert at.toggle(key="tri_weekly").value is True
+
+
+def test_triage_find_box():
+    """The Triage tab's find box jumps to any shown name and follows the other controls.
+    Until 2026-12-10 the only way to a name was Prev and Next, one chart at a time, through
+    63 shown names on 2026-12-04; the user asked for a search or dropdown."""
+    queue = [{"ticker": "AAA"}, {"ticker": "BBB"}, {"ticker": "DDD"}]
+    assert triage_view.find_labels(queue, {"BBB": "watch", "DDD": "maybe"}) == {
+        "AAA": "1 · AAA", "BBB": "2 · BBB · Watch", "DDD": "3 · DDD"}
+    with _HuntDir() as h:
+        shown = h.shown
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        box = at.selectbox(key="tri_pick")
+        assert list(box.options) == [f"{i + 1} · {t}" for i, t in enumerate(shown)]
+        assert box.value == shown[0]
+        at.selectbox(key="tri_pick").set_value(shown[2]).run()
+        assert not at.exception, at.exception
+        head = " ".join(str(m.value) for m in at.tabs[0].markdown)
+        assert f"3 of {len(shown)} · **{shown[2]}**" in head, head[:300]
+        at.button(key="tri_watch").click().run()
+        assert not at.exception, at.exception
+        assert at.selectbox(key="tri_pick").value == shown[0], "the box follows an answer"
+        assert f"3 · {shown[2]} · Watch" in list(at.selectbox(key="tri_pick").options)
+        at.button(key="tri_next").click().run()
+        assert at.selectbox(key="tri_pick").value == shown[1], "and Next"
 
 
 def test_hunt_page_triage_without_shortlist():

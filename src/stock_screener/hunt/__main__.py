@@ -11,8 +11,8 @@
                                                  [--seed S] --date NAME
     python -m src.stock_screener.hunt bench-score [--date NAME]
     python -m src.stock_screener.hunt bench-merge [--answers FILE ...]
-    python -m src.stock_screener.hunt shortlist-replay --scan SCAN.pkl [--scan ...] [--carry] [--prefix P]
-    python -m src.stock_screener.hunt shortlist-score --dir REPLAY [--dir ...] [--carry-dir ...]
+    python -m src.stock_screener.hunt shortlist-replay --scan SCAN.pkl [--scan ...] [--prefix P]
+    python -m src.stock_screener.hunt shortlist-score --dir REPLAY [--dir ...]
 
 Run from the repo root inside the ml-trading env; scripts/hunt/hunt.sh does both.
 State lands in data/cockpit/hunt/<date>/ — diagnostics.csv, meta.json, shortlist.csv,
@@ -155,11 +155,11 @@ def cmd_bench_score(args) -> int:
     return 0
 
 
-def _replay_week(bundle, bench: Path, folder: str, decisions: pd.DataFrame) -> tuple:
+def _replay_week(bundle, bench: Path, folder: str) -> tuple:
     """One saved scan replayed into ``folder``: its Tier A names as today's detector
-    reads them, the shortlist with ``decisions`` applied, and each name's benchmark label
-    (picks left blank). Returns ``(scan date, shortlist)`` and writes diagnostics.csv,
-    shortlist.csv and decisions.csv there."""
+    reads them, the shortlist, and each name's benchmark label (picks left blank).
+    Returns ``(scan date, shortlist)`` and writes diagnostics.csv and shortlist.csv
+    there."""
     from src.stock_screener.hunt import shortlist as sh
     date = bn.session(bundle)
     d = pl.hunt_dir(folder)
@@ -168,12 +168,10 @@ def _replay_week(bundle, bench: Path, folder: str, decisions: pd.DataFrame) -> t
     diag = pl.diagnostics(bn.bundle_of(cand, payloads), cand)
     diag.to_csv(d / "diagnostics.csv", index=False)
     tickers = diag.get("ticker", [])
-    sl = sh.shortlist(diag, sh.below_200_from(payloads, tickers), decisions,
-                      today=pd.Timestamp(date).date(),
+    sl = sh.shortlist(diag, sh.below_200_from(payloads, tickers),
                       areas=sh.areas_from(payloads, tickers))
     sl = sh.join_labels(sl, bn.read_manifest(bench), bn.read_bench_labels(bench), date)
     sl.to_csv(d / "shortlist.csv", index=False)
-    decisions.to_csv(d / "decisions.csv", index=False)
     return date, sl
 
 
@@ -181,20 +179,15 @@ def cmd_shortlist_replay(args) -> int:
     from src.stock_screener.hunt import shortlist as sh
     bundles = sorted((pl.load_scan(Path(s), max_age_days=None) for s in args.scan),
                      key=bn.session)
-    decisions = pd.DataFrame(columns=sh.DECISION_COLUMNS)
     out = {}
     for b in bundles:
         date = bn.session(b)
-        folder = f"{args.prefix}-carry-{date}" if args.carry else f"{args.prefix}-{date}"
-        _, sl = _replay_week(b, Path(args.bench), folder, decisions)
+        folder = f"{args.prefix}-{date}"
+        _, sl = _replay_week(b, Path(args.bench), folder)
         out[date] = {"folder": str(pl.HUNT_DIR / folder), "shown": int(sl["shown"].sum()),
                      "names": len(sl),
                      "reasons": {k: int((sl["reason"] == k).sum()) for k in sh.REASONS},
                      "labelled": int((sl["label"] != "").sum())}
-        new = sh.carry_decisions(sl, bn.SETUP_VERDICTS, date) if args.carry else None
-        if new is not None and not new.empty:
-            decisions = new if decisions.empty else pd.concat([decisions, new],
-                                                              ignore_index=True)
     print(json.dumps(out, indent=2))
     return 0
 
@@ -208,9 +201,7 @@ def cmd_shortlist_score(args) -> int:
         lists[Path(path).name[-10:]] = sl
         weeks[Path(path).name[-10:]] = sh.score_week(sl, bn.SETUP_VERDICTS)
     followed = sh.follow_hidden(lists, bn.SETUP_VERDICTS)
-    carry = [int(pd.read_csv(Path(p) / "shortlist.csv")["shown"].sum())
-             for p in (args.carry_dir or [])]
-    out = {"yes": list(bn.SETUP_VERDICTS), "weeks": weeks, "carry_shown": carry,
+    out = {"yes": list(bn.SETUP_VERDICTS), "weeks": weeks,
            "followed": followed, "pass_marks": sh.pass_marks(weeks, followed)}
     dest = pl.hunt_dir(args.date or f"shortlist-score-{pd.Timestamp.today():%Y-%m-%d}")
     (dest / "shortlist_score.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
@@ -226,30 +217,19 @@ def cmd_bench_merge(args) -> int:
     return 0
 
 
-def _hunt_day(d: Path):
-    """The hunt folder's date, or today for a folder not named by date."""
-    try:
-        return pd.Timestamp(d.name).date()
-    except ValueError:
-        return pd.Timestamp.today().date()
-
-
 def cmd_shortlist(args) -> int:
     from src.stock_screener.hunt import shortlist as sh
     d, diag = _load_state(args)
     payloads = pl.load_scan().result.payloads
-    decisions = sh.read_decisions([pl.HUNT_DIR / sh.DECISIONS_CSV,
-                                   pl.HUNT_DIR / sh.DECISIONS_PI_CSV])
-    sl = sh.shortlist(diag, sh.below_200_from(payloads, diag["ticker"]), decisions,
-                      today=_hunt_day(d), areas=sh.areas_from(payloads, diag["ticker"]))
+    sl = sh.shortlist(diag, sh.below_200_from(payloads, diag["ticker"]),
+                      areas=sh.areas_from(payloads, diag["ticker"]))
     sl.to_csv(d / "shortlist.csv", index=False)
     shown = _shown_rows(d, diag)
     print(json.dumps({"shortlist": str(d / "shortlist.csv"), "names": len(sl),
                       "shown": int(sl["shown"].sum()),
                       "hidden": {k: int((sl["reason"] == k).sum()) for k in sh.REASONS},
                       "volume_confirmed": [r["ticker"] for r in shown.to_dict("records")
-                                           if pl.volume_confirmed(r)],
-                      "decisions_read": len(decisions)}, indent=2))
+                                           if pl.volume_confirmed(r)]}, indent=2))
     return 0
 
 
@@ -315,15 +295,10 @@ def main(argv=None) -> int:
                    help="a saved scan to replay; repeat for several weeks")
     p.add_argument("--prefix", default="replay",
                    help="folder name before the scan date")
-    p.add_argument("--carry", action="store_true",
-                   help="replay in date order, each week's shown non-setups a No for later "
-                        "weeks, into <prefix>-carry-<date>")
     p.add_argument("--bench", default=str(bn.BENCH_DIR))
     p = sub.add_parser("shortlist-score"); common(p)
     p.add_argument("--dir", action="append", required=True,
                    help="a replay folder to score; repeat for several weeks")
-    p.add_argument("--carry-dir", action="append", default=None,
-                   help="a carry-over replay folder, in date order, for the weekly counts")
     p = sub.add_parser("news"); common(p)
     p.add_argument("--limit", type=int, default=12, help="headlines kept per ticker")
     p = sub.add_parser("report"); common(p)

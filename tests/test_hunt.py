@@ -789,27 +789,23 @@ def _sl_diag(rows: list) -> pd.DataFrame:
 
 
 def test_shortlist_reasons():
-    """Plan 2026-11-30 §3.6: each reason a name is left out, at its boundaries."""
-    import datetime as dt
+    """Plan 2026-11-30 §3.6: each reason a name is left out, at its boundaries.
+
+    Until §6.137 there was a fifth reason, ``seen``: the user's No, under 8 weeks old, on a
+    pivot within 0.5% and the same leg count. The user had it removed: a base can improve
+    without moving its pivot or adding a pullback, and such a name stayed hidden."""
+    import inspect
     from src.stock_screener.hunt import shortlist as sh
-    today = dt.date(2026, 10, 23)
     diag = _sl_diag([
         ("AT5", 5.0, 80), ("OVER5", 5.01, 80), ("ATM5", -5.0, 80), ("UNDER5", -5.01, 80),
         ("NOPIV", None, 80), ("E21", 1.0, 80, {"earnings_in": 21}),
-        ("E22", 1.0, 80, {"earnings_in": 22}), ("B200", 6.0, 80),
-        ("SEEN", 0.5, 80, {"pivot": 100.5}), ("DRIFT", 0.5, 80, {"pivot": 100.51}),
-        ("LEGS", 0.5, 80, {"n_legs": 4}), ("OLDNO", 0.5, 80), ("FRESHNO", 0.5, 80),
-        ("YES", 0.5, 80)])
-
-    def no(t, days, pivot=100.0, legs=3, decision="no"):
-        when = (today - dt.timedelta(days=days)).isoformat()
-        return {"ticker": t, "hunt_date": when, "decision": decision, "pivot": pivot,
-                "n_legs": legs, "decided_at": when}
-    decisions = pd.DataFrame([no("SEEN", 7), no("DRIFT", 7), no("LEGS", 7),
-                              no("OLDNO", 7 * sh.NO_EXPIRY_WEEKS), no("FRESHNO", 55),
-                              no("YES", 7, decision="yes")], columns=sh.DECISION_COLUMNS)
-    sl = sh.shortlist(diag, {"B200": True, "AT5": False}, decisions, today=today)
+        ("E22", 1.0, 80, {"earnings_in": 22}), ("B200", 6.0, 80)])
+    sl = sh.shortlist(diag, {"B200": True, "AT5": False})
     why = dict(zip(sl["ticker"], sl["reason"]))
+    ok("the shortlist takes no decisions and has no reason for a No",
+       "decisions" not in inspect.signature(sh.shortlist).parameters
+       and sh.REASONS == ("measured", "past", "below", "earnings", "cap")
+       and set(sh.REASON_LABEL) == set(sh.REASONS))
     ok("exactly +5% is in the buy zone, just over is past",
        why["AT5"] == "" and why["OVER5"] == "past")
     ok("exactly -5% is close enough, just under or no pivot is below",
@@ -817,10 +813,6 @@ def test_shortlist_reasons():
     ok("earnings in 21 days is left out, in 22 days is not",
        why["E21"] == "earnings" and why["E22"] == "")
     ok("§6.130: below-200 hides a name, before past", why["B200"] == "measured")
-    ok("a No on a pivot 0.5% away hides the name; 0.51% or a new leg count does not",
-       why["SEEN"] == "seen" and why["DRIFT"] == "" and why["LEGS"] == "")
-    ok("a No expires after NO_EXPIRY_WEEKS; a Yes never hides",
-       why["OLDNO"] == "" and why["FRESHNO"] == "seen" and why["YES"] == "")
     ok("shown names come first, ranked by distance to the pivot",
        list(sl["shown"])[:int(sl["shown"].sum())] == [1] * int(sl["shown"].sum())
        and sl[sl["shown"] == 1]["rank"].tolist() == list(range(1, int(sl["shown"].sum()) + 1))
@@ -914,11 +906,6 @@ def test_shortlist_labels_and_score():
        pm["load_ok"] and pm["lost_share"] == 0.25 and pm["lost_ok"] and pm["result"] == "pass"
        and not sh.pass_marks({"d1": {**w, "names": 3}}, f)["load_ok"]
        and sh.pass_marks({"d1": {**w, "names": 7}}, [])["result"] == "fail")
-    sl2 = pd.DataFrame({"ticker": ["A", "B"], "shown": [1, 1], "reason": ["", ""],
-                        "pivot": [10.0, 20.0], "n_legs": [2, 3], "label": ["PASS-", "FAIL"]})
-    ok("the carry-over replay turns shown non-Yes names into a No",
-       sh.carry_decisions(sl2, ("PASS", "PASS-"), "d1")[["ticker", "decision", "pivot"]]
-       .to_dict("records") == [{"ticker": "B", "decision": "no", "pivot": 20.0}])
 
 
 def test_shortlist_score_command():
@@ -1004,8 +991,9 @@ def test_below_200_from():
 
 
 def test_shortlist_command():
-    """Plan 2026-11-30 §4: `hunt shortlist` writes the week's shortlist.csv, a No on an
-    unchanged base hides that name next week, and `news` reads the shown names."""
+    """Plan 2026-11-30 §4: `hunt shortlist` writes the week's shortlist.csv and `news`
+    reads the shown names. Last week's No on the same pivot and leg count hid the name
+    until §6.137; now it changes nothing."""
     import contextlib
     import io
     import json
@@ -1041,8 +1029,7 @@ def test_shortlist_command():
                 "2026-08-16T20:00:00\n", encoding="utf-8")
             cli.main(["shortlist", "--date", "2026-08-23"])
             sl2 = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
-            why = dict(zip(sl2["ticker"], sl2["reason"]))
-            ok("last week's No on the same base hides the name", why[first["ticker"]] == "seen")
+            ok("last week's No on the same base hides nothing", sl2.equals(sl))
             cli.main(["news", "--date", "2026-08-23"])
             ok("news reads the shown names", sorted(asked) ==
                sorted(sl2.loc[sl2["shown"] == 1, "ticker"]))

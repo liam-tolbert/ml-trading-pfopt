@@ -4,9 +4,8 @@ unit-testable.
 The hunt writes ``shortlist.csv`` into its dated folder (``hunt shortlist``): every Tier A
 name with a reason when it is hidden, and a rank when it is shown. The tab steps through
 the shown names one chart at a time, and the user answers each with Yes, Watch or No.
-Answers go to ``decisions.csv`` beside the dated folders, which the next week's
-``hunt shortlist`` reads: a No hides the name while its base is unchanged, a Watch or Yes
-hides nothing.
+Answers go to ``decisions.csv`` beside the dated folders. They are a record of the user's
+calls: no answer hides a name from a later hunt.
 """
 from __future__ import annotations
 
@@ -18,11 +17,15 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.stock_screener.cockpit import bench_view
 from src.stock_screener.hunt import pipeline as pl
 from src.stock_screener.hunt import shortlist as sh
 
 SHORTLIST_CSV = "shortlist.csv"
 DECISION_LABEL = {"yes": "Yes", "watch": "Watch", "no": "No"}
+RANGE_BASE = "Base"       # the base with its lead-in, as the Hand Bench page draws it
+RANGE_DAYS = {"6M": 180, "1Y": 365, "2Y / All": None}
+CHART_RANGES = (RANGE_BASE, *RANGE_DAYS)
 
 
 def decisions_path() -> Path:
@@ -55,6 +58,15 @@ def queue(sl: pd.DataFrame) -> List[dict]:
     return shown.sort_values(["_r", "ticker"]).drop(columns="_r").to_dict("records")
 
 
+def find_labels(queue: List[dict], made: Dict[str, str]) -> Dict[str, str]:
+    """``ticker -> label`` for the Triage tab's find box: the name's place in ``queue``,
+    its ticker, and the user's call from ``made`` when it has one, e.g. ``'12 · EW · Watch'``."""
+    return {r["ticker"]: " · ".join([str(i + 1), r["ticker"],
+                                     *([DECISION_LABEL[made[r["ticker"]]]]
+                                       if made.get(r["ticker"]) in DECISION_LABEL else [])])
+            for i, r in enumerate(queue)}
+
+
 def hidden_counts(sl: pd.DataFrame) -> Dict[str, int]:
     """How many names each reason hid, keyed by ``shortlist.REASON_LABEL``, for reasons
     that hid any."""
@@ -73,7 +85,7 @@ def decided(decisions: pd.DataFrame, hunt_date: str) -> Dict[str, str]:
 def save_decision(path: Path, ticker: str, hunt_date: str, decision: str, pivot, n_legs,
                   now: Optional[str] = None) -> None:
     """Record ``decision`` for ``ticker`` on ``hunt_date``'s hunt, replacing an earlier
-    one for the same pair, with the pivot and leg count the No rule compares against.
+    one for the same pair, with the hunt's pivot and leg count for that name.
 
     Raises ``ValueError`` for a decision not in ``shortlist.DECISIONS`` or a blank ticker.
     The file is re-read just before the write, so two browsers on the Pi don't drop each
@@ -101,6 +113,19 @@ def save_decision(path: Path, ticker: str, hunt_date: str, decision: str, pivot,
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def chart_days(choice: str, weekly: bool, df: pd.DataFrame,
+               payload: Optional[dict]) -> Optional[int]:
+    """Calendar days of chart for the range ``choice``, one of ``CHART_RANGES``. None
+    shows the whole frame.
+
+    ``RANGE_BASE`` is ``bench_view.lookback_days`` on daily bars. On weekly bars it is
+    None: a base is too few weekly bars to read. Raises ``KeyError`` for any other
+    ``choice`` not in ``RANGE_DAYS``."""
+    if choice == RANGE_BASE:
+        return None if weekly else bench_view.lookback_days(df, payload)
+    return RANGE_DAYS[choice]
 
 
 def area_text(final_area: str, drift: str) -> str:

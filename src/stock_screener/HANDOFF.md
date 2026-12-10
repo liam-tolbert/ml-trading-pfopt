@@ -280,7 +280,10 @@ does, on the page's Triage tab (§6.134).
   it holds `report.html` (`hunt_view.FINISHED_FILES`), so a run in progress never shows. Its
   first tab, **Triage** (`triage_view.py`), steps through the hunt's `shortlist.csv` one
   interactive chart at a time (the latest scan's bars, the hunt's levels, each pullback drawn
-  and labelled) for the user's Yes / Watch / No. Under the chart: the entry numbers, Step 2,
+  and labelled) for the user's Yes / Watch / No. The chart opens on the base's own window
+  (`bench_view.lookback_days`); a range picker widens it to 6 months, 1 year or every bar,
+  daily or weekly (`triage_view.chart_days`, §6.136). A find box jumps to any shown name
+  (§6.138). Under the chart: the entry numbers, Step 2,
   the catalyst and ⭐ Add to watchlist. Add saves no decision, and a decision adds nothing. The
   chart draws the pivot the hunt judged; when today's scan puts it ≥ 0.5% elsewhere a caption
   says so (`hunt_view.pivot_drift`). A name the latest scan no longer holds shows its quarter
@@ -585,9 +588,9 @@ scan. **IP/proxy rotation was raised and rejected** — ToS-violating and the wr
     out the fails" as "a hidden setup costs more than a bad chart shown". Confirm it before
     building on it.
 - **The weekly shortlist is live (§6.128–§6.132).** `hunt shortlist` hides a Tier A name only
-  for a close under the 200-day in the base, more than 5% past or below the pivot, earnings
-  within 21 days, or the user's No on the same base in the last 8 weeks; there is no limit on
-  the count. Replayed on six saved scans with today's detector (§6.133) it shows 17 to 75
+  for a close under the 200-day in the base, more than 5% past or below the pivot, or earnings
+  within 21 days; there is no limit on the count. The user's Yes, Watch and No hide nothing
+  (§6.137). Replayed on six saved scans with today's detector (§6.133) it shows 17 to 75
   names a week out of 138 to 243. It is the hunt's only cut: the rules review that wrote
   PASS / PASS- / FAIL verdicts is removed (§6.134), and the chart is the user's to judge.
   The Triage tab's answers go to `data/cockpit/hunt/decisions.csv` on the Pi (pulled as
