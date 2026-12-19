@@ -89,7 +89,7 @@ estimates, funds) → **Step 3** VCP tier (cockpit detector, §6.1) → **Step 4
 | `scan_worker.py` | background scan thread + process-wide result store (`last_scan.pkl`) |
 | `triggers.py` | pure trigger evaluation; `export.py` the watchlist store |
 | `trade.py` | Alpaca paper submit path, stops, the exposure gate, the journal + Loss Adjustment Exercise |
-| `advisories.py` | display-only SEPA reads: stop room, post-breakout violations/follow-through, regime tier, weak-tape advice, market turn, SPY re-entry streak (breadth-aware with history) |
+| `advisories.py` | display-only SEPA reads: stop room, post-breakout violations/follow-through, regime tier, weak-tape advice, market turn |
 | `breadth_store.py` | `data/cockpit/breadth.csv`: one row per settled session (n_scanned, phase2_pct, new highs, new lows) |
 | `sectors.py` | sector/industry per symbol, cached in `data/cockpit/sectors.json` (§10) |
 | `doctrine.py` | the shared rule numbers and the three promotion switches (imports nothing) |
@@ -175,9 +175,9 @@ execution at the next open.
   month, a heavy down day after a light-volume breakout, lower lows, more down or lower-half
   closes, a gain given back. `VIOLATIONS_CAN_FAIL` (off) would make 3 of them a P1 fail.
 - **The tape** (§6.78): SPY entering Stage 4 → the plan notes "reduce"; `MARKET_TURN_CAN_TRADE`
-  (off) would also order half of each position sold. After a break, no new buys until SPY has
-  been back in Stage 1–2 for 15 sessions. In a weak tape the book's 5–6% stops / 10–12% profits
-  are shown beside the plan's, never applied.
+  (off) would also order half of each position sold. There is no fixed wait before buying
+  again: the books build back only as new trades work (§6.142). In a weak tape the book's
+  5–6% stops / 10–12% profits are shown beside the plan's, never applied.
 - **Selling into strength** (§6.98): from +20%, the books' climax signs show on the Positions
   page and in the plan notes. `STRENGTH_CAN_TRADE` (off) would make 3 signs on one close a
   planned sale of half, the rest stopped at breakeven, once per position.
@@ -423,8 +423,6 @@ positive = BELOW it (not yet triggered). Sweet spot ≈ 0 to −5%; deeply negat
 - Derived stop: tagged closed trades, **≥5 wins**, ½ × average win, clamped [4%, 10%]; the 4%
   floor came from the §6.73 pre-registered rule on ONE winner.
 - Post-breakout window: **20** sessions for the 20-day line; violation cluster for the switch = **3**.
-- Re-entry lag: **15** sessions of SPY in Stage 1–2, each also with breadth ≥ `BREADTH_MIN_PHASE2`
-  (§6.82; Breadth below). The 15 was fixed out of sample and MUST NOT be tuned.
 - **Promotion switches, all OFF:** `VIOLATIONS_CAN_FAIL`, `MARKET_TURN_CAN_TRADE` and
   `STRENGTH_CAN_TRADE` (what each would do: §7; when to flip: §12). Read at call time
   (`doctrine.X`), so tests patch the module attribute.
@@ -448,10 +446,7 @@ wait for `DERIVED_STOP_MIN_WINS` tagged wins. Floored at the in-force stop (ratc
   hence a 0.005 slack); new low the mirror on Low. Counted over every name with 200 rows, before
   the 8/8 gate, so the counts describe the universe, not the candidates.
 - `nh_nl_expanding` = today's spread > the spread `SPREAD_LOOKBACK = 10` settled sessions back
-  (rows dated before the session). The breadth-aware re-entry lag requires `phase2_pct ≥
-  BREADTH_MIN_PHASE2` on every counted session; a session without a row counts on SPY alone and
-  sets `partial`. Today's own breadth is added to the map at screen time, since its row is
-  appended afterwards.
+  (rows dated before the session).
 
 **Depth vs market (`advisories.depth_vs_market`):**
 - Window = the first selected contraction's `peak_date` to the last bar, for the stock and SPY

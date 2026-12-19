@@ -132,7 +132,7 @@ These levels are advisory — place the order in your broker.
 
 from src.stock_screener.cockpit.doctrine import (DEFAULT_STOP_FROM_PIVOT, EARNINGS_SOON_DAYS,
                                                  MAX_LOSS_FROM_FILL, MAX_ORDER_ADV_PCT,
-                                                 REGIME_CONFIRM_DAYS, RS_FLOOR)
+                                                 RS_FLOOR)
 
 
 
@@ -771,13 +771,6 @@ with st.sidebar:
                                               target_pct=0.25)
         if _weak:
             st.caption(f":orange[{_weak}]")
-        _stk = res.regime.get("spy_ok_streak")
-        if _stk is not None and not res.regime.get("spy_ok_satisfied"):
-            _how = ("with breadth" if res.regime.get("spy_ok_breadth") else "SPY only")
-            st.caption(f":orange[SPY has been in Stage 1–2 for only **{_stk}/"
-                       f"{REGIME_CONFIRM_DAYS}** sessions ({_how}) — the rule is to wait "
-                       f"{REGIME_CONFIRM_DAYS} trading days before buying again after the "
-                       "market breaks down. Don't buy yet.]")
         _mode_label = st.selectbox(
             "Size each buy by", ["% of portfolio", "$ per name", "# shares", "Risk % to stop"],
             key="trade_mode", on_change=_invalidate_trade_plan,

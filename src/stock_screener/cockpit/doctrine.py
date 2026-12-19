@@ -76,14 +76,7 @@ VIOLATION_FAIL_COUNT = 3
 WEAK_TAPE_STOP_PCT = (0.05, 0.06)
 WEAK_TAPE_TARGET_PCT = (0.10, 0.12)
 
-# The market-timing rule: SPY in Stage 4 means cut risk. After SPY recovers, wait this
-# many sessions before buying again. The value is fixed (HANDOFF_HISTORY §1 says how) and
-# MUST NOT be tuned.
-REGIME_CONFIRM_DAYS = 15
-# Each session counted toward that wait also needs this percent of the scanned stocks in
-# Stage 2 (the market's breadth). MUST equal the min_phase2_pct default of
-# `minervini_screener`'s should_generate_signals, or the banner and the wait would disagree.
-BREADTH_MIN_PHASE2 = 15.0
+# The market-timing rule: SPY in Stage 4 means cut risk.
 # Off: the market turn is advice only. On: the evening SPY first closes in Stage 4, the
 # plan sells this fraction of each position, not all of it: Minervini's "reduce exposure".
 MARKET_TURN_CAN_TRADE = False

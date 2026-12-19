@@ -883,33 +883,29 @@ def _mt_pillars(p1_fail=()):
 def test_build_sell_plan_market_turn_advisory():
     """§6.78 (audit #9): the evening SPY enters Stage 4 the plan says to reduce — a NOTE,
     no order, while MARKET_TURN_CAN_TRADE is off — and records the market read so
-    tomorrow's plan can tell a turn from a stay. Staying in Stage 4 and a young recovery
-    streak get their own notes; a strong tape adds none."""
+    tomorrow's plan can tell a turn from a stay. Staying in Stage 4 gets its own note; a
+    strong tape adds none. A recovery under 15 sessions old got a note until §6.142."""
     from src.stock_screener.cockpit import doctrine, sells
 
     assert doctrine.MARKET_TURN_CAN_TRADE is False, "ships advisory"
-    s4 = {"spy_note": {"phase": 4, "trend": "Bearish"}, "streak": {"streak": 0,
-                                                                  "satisfied": False}}
+    s4 = {"spy_note": {"phase": 4, "trend": "Bearish"}}
     prior = {"snapshot": {}, "market": {"spy_phase": 2}}
     plan = sells.build_sell_plan(_mt_positions(), _mt_pillars(), prior_plan=prior,
                                  today="2026-09-23", market=s4)
     assert plan["orders"] == [], "advisory: no orders"
-    assert plan["market"] == {"spy_phase": 4, "turn": True, "streak": 0}
-    assert any(n.startswith("MARKET: SPY closed in Stage 4") for n in plan["notes"])
+    assert plan["market"] == {"spy_phase": 4, "turn": True}
+    turn_note = next(n for n in plan["notes"] if n.startswith("MARKET: SPY closed in Stage 4"))
+    assert "sessions" not in turn_note, "no wait is stated"
 
     stay = sells.build_sell_plan(_mt_positions(), _mt_pillars(), prior_plan=plan,
                                  today="2026-09-24", market=s4)
     assert stay["market"]["turn"] is False
     assert any("still in Stage 4" in n for n in stay["notes"]), stay["notes"]
 
-    young = {"spy_note": {"phase": 2}, "streak": {"streak": 4, "satisfied": False}}
     p = sells.build_sell_plan(_mt_positions(), _mt_pillars(), prior_plan=stay,
-                              today="2026-09-25", market=young)
-    assert any("4/15 sessions back in Stage 1-2" in n for n in p["notes"]), p["notes"]
-    ok = {"spy_note": {"phase": 2}, "streak": {"streak": 15, "satisfied": True}}
-    p = sells.build_sell_plan(_mt_positions(), _mt_pillars(), prior_plan=stay,
-                              today="2026-09-25", market=ok)
-    assert not any(n.startswith("MARKET") for n in p["notes"]) and p["market"]["turn"] is False
+                              today="2026-09-25", market={"spy_note": {"phase": 2}})
+    assert not any(n.startswith("MARKET") for n in p["notes"]), "the day after Stage 4"
+    assert p["market"] == {"spy_phase": 2, "turn": False}
     # no market input at all (older callers): no record, nothing else changes
     assert "market" not in sells.build_sell_plan(_mt_positions(), _mt_pillars(),
                                                  today="2026-09-25")
@@ -922,7 +918,7 @@ def test_build_sell_plan_market_turn_orders_when_switched():
     from unittest.mock import patch
     from src.stock_screener.cockpit import doctrine, sells
 
-    s4 = {"spy_note": {"phase": 4}, "streak": None}
+    s4 = {"spy_note": {"phase": 4}}
     with patch.object(doctrine, "MARKET_TURN_CAN_TRADE", True):
         plan = sells.build_sell_plan(_mt_positions(), _mt_pillars(p1_fail=("AAA",)),
                                      prior_plan={"snapshot": {}, "market": {"spy_phase": 2}},
@@ -961,7 +957,7 @@ def test_build_sell_plan_strength():
     assert any(n.startswith("AAA: selling-into-strength signs (3): up 30%")
                for n in off["notes"]), off["notes"]
 
-    s4 = {"spy_note": {"phase": 4}, "streak": None}
+    s4 = {"spy_note": {"phase": 4}}
     with patch.object(doctrine, "STRENGTH_CAN_TRADE", True):
         on = sells.build_sell_plan(poss, pillars, today="2026-10-01", strength=strength)
         with patch.object(doctrine, "MARKET_TURN_CAN_TRADE", True):
@@ -1058,26 +1054,21 @@ def test_execute_sell_plan_passes_remainder_stop():
 
 def test_sell_job_plan_includes_market_note():
     """§6.78: the 16:15 plan reads the trigger report's SPY note (the settled 16:10 close,
-    fresher than the day-old scan) and the cached SPY streak, and records the turn — the
-    evening SPY first closes in Stage 4 prints the reduce note and no order."""
+    fresher than the day-old scan) and records the turn — the evening SPY first closes in
+    Stage 4 prints the reduce note and no order. It reads no prices (§6.142)."""
     import contextlib
     import io
     from unittest.mock import patch
-    import pandas as pd
-    from src.stock_screener.cockpit import (advisories, data_feed, sell_job, sells, trade,
-                                            triggers)
+    from src.stock_screener.cockpit import data_feed, sell_job, sells, trade, triggers
 
     offline = _positions_offline()
-    spy_df = pd.DataFrame({"Close": 1.0}, index=pd.bdate_range("2025-01-01", periods=250))
     saved = {}
     with patch.object(trade, "fetch_positions", return_value=offline), \
             patch.object(trade, "fetch_order_fills",
                          side_effect=trade.TradeUnavailable("down")), \
             patch.object(triggers, "load_latest_trigger_report",
                          return_value={"spy": {"phase": 4, "trend": "Bearish"}}), \
-            patch.object(data_feed, "get_many_prices", return_value={"SPY": spy_df}) as gmp, \
-            patch.object(advisories, "spy_confirm_streak",
-                         return_value={"streak": 0, "satisfied": False, "phase_now": 4}), \
+            patch.object(data_feed, "get_many_prices", return_value={}) as gmp, \
             patch.object(sells, "load_latest_sell_plan",
                          return_value={"snapshot": {}, "market": {"spy_phase": 2}}), \
             patch.object(sells, "save_sell_plan", side_effect=lambda p: saved.update(p)):
@@ -1085,8 +1076,9 @@ def test_sell_job_plan_includes_market_note():
         with contextlib.redirect_stdout(out):
             rc = sell_job.cmd_plan(None, write=True)
     assert rc == 0
-    assert gmp.call_args.kwargs.get("allow_network") is False, "the plan job never downloads"
-    assert saved["market"] == {"spy_phase": 4, "turn": True, "streak": 0}, saved.get("market")
+    assert all(c.kwargs.get("allow_network") is False for c in gmp.call_args_list), \
+        "the plan job never downloads"
+    assert saved["market"] == {"spy_phase": 4, "turn": True}, saved.get("market")
     assert not saved["orders"]
     assert "MARKET: SPY closed in Stage 4" in out.getvalue()
 
@@ -1147,7 +1139,7 @@ def test_positions_page_renders_plan_notes():
     plan = {"date": "2026-09-23", "generated_at": "x", "orders": [], "snapshot": {},
             "notes": ["AAA: P1 warn: violations: 3 lower lows in a row (to day 5)",
                       "MARKET: SPY closed in Stage 4 today — reduce exposure"],
-            "market": {"spy_phase": 4, "turn": True, "streak": 0}, "executed_at": None}
+            "market": {"spy_phase": 4, "turn": True}, "executed_at": None}
     report = {"schema": 1, "date": "2026-09-23",
               "generated_at": "2026-09-23T16:10:05-04:00",
               "spy": {"phase": 3, "phase_name": "Stage 3", "trend": "Topping"},

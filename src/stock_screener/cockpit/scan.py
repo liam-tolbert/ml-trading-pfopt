@@ -505,8 +505,7 @@ def screen_universe(tickers: List[str], prices: Dict[str, pd.DataFrame],
     the prices are already cached, this loop (phase/VCP detection) is the multi-minute
     part of a scan.
     ``breadth_history``: :func:`breadth_store.load` rows; with them the regime's
-    ``nh_nl_expanding`` and the breadth-aware wait before buying again
-    (``spy_confirm_streak``) are filled in.
+    ``nh_nl_expanding`` is filled in.
     ``get_sector``: optional callable, called only for stocks that pass Step 1, returning
     ``{sector, industry}`` (:func:`sectors.get_sector`).
     Tickers with fewer than ``cfg.min_history_rows`` bars are skipped. A per-ticker error
@@ -650,18 +649,7 @@ def screen_universe(tickers: List[str], prices: Dict[str, pd.DataFrame],
 
     breadth = calculate_market_breadth(phase_results)
     sig = should_generate_signals(spy_analysis, breadth)
-    p2_pct = float(breadth.get("phase_2_pct", 0.0) or 0.0)
     hist = breadth_history or []
-    # The wait before buying again. Today's breadth (share of stocks in Stage 2) isn't in
-    # the history yet, so it is added for the current session; with no history at all the
-    # count is SPY only.
-    from .advisories import spy_confirm_streak
-    try:
-        _p2map = ({**breadth_store.phase2_by_date(hist), session: p2_pct}
-                  if hist else None)
-        _streak = spy_confirm_streak(spy, phase2_by_date=_p2map)
-    except Exception:
-        _streak = None
     spread = n_new_highs - n_new_lows
     n_all = len(phase_results)
     regime = {
@@ -671,10 +659,6 @@ def screen_universe(tickers: List[str], prices: Dict[str, pd.DataFrame],
         "nh_nl_spread": spread,
         "nh_nl_pct": round(spread / n_all * 100.0, 1) if n_all else None,
         "nh_nl_expanding": breadth_store.spread_expanding(hist, session, spread),
-        "spy_ok_streak": (_streak or {}).get("streak"),
-        "spy_ok_satisfied": (_streak or {}).get("satisfied"),
-        "spy_ok_breadth": (_streak or {}).get("breadth"),
-        "spy_ok_partial": (_streak or {}).get("partial"),
         "regime": sig.get("regime"),
         "should_generate_buys": sig.get("should_generate_buys"),
         "phase2_pct": breadth.get("phase_2_pct", 0.0),

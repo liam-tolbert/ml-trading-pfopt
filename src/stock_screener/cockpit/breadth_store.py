@@ -11,7 +11,7 @@ from __future__ import annotations
 import csv
 import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from . import cache
 
@@ -63,10 +63,6 @@ def append(row: dict, path=None) -> Path:
         w.writerows(rows)
     os.replace(tmp, p)
     return p
-
-
-def phase2_by_date(rows: List[dict]) -> Dict[str, float]:
-    return {r["date"]: r["phase2_pct"] for r in rows}
 
 
 def spread_expanding(rows: List[dict], session: str, spread_today: float,

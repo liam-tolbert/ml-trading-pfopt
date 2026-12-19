@@ -441,7 +441,7 @@ def test_breadth_counts():
     """§6.82 (audit Step-1 #8): the scan counts names at a new 52-week high and at a new
     low over every name it phases, before the gate. The regime carries the counts, the
     spread, the session date and, with history, whether the spread is wider than ten
-    sessions ago; the breadth-aware re-entry streak says whether it had breadth."""
+    sessions ago. The regime carried the 15-session wait's count until §6.142."""
     from src.stock_screener.cockpit.scan import _new_high_low
 
     END = "2026-06-30"
@@ -457,21 +457,19 @@ def test_breadth_counts():
     assert reg["session"] == END
     assert reg["new_highs"] == 1 and reg["new_lows"] == 1 and reg["nh_nl_spread"] == 0
     assert reg["nh_nl_pct"] == 0.0 and reg["nh_nl_expanding"] is None
-    assert reg["spy_ok_breadth"] is False
+    assert not [k for k in reg if k.startswith("spy_ok")]
     if len(res.candidates):
         by = res.candidates.set_index("ticker")
         assert bool(by.loc["NH", "new_high"]) is True
         assert "NL" not in by.index
 
-    # ten settled sessions of history with a -5 spread: today's 0 is wider; the streak
-    # now has breadth, partial because the history doesn't cover every counted session
+    # ten settled sessions of history with a -5 spread: today's 0 is wider
     hist = [{"date": d.strftime("%Y-%m-%d"), "n_scanned": 3, "phase2_pct": 40.0,
              "new_highs": 5, "new_lows": 10}
             for d in __import__("pandas").bdate_range("2026-06-01", periods=12)]
     res2 = screen_universe(list(prices), prices, spy, cfg=ScanConfig(min_rs=0.0),
                            breadth_history=hist)
     assert res2.regime["nh_nl_expanding"] is True
-    assert res2.regime["spy_ok_breadth"] is True and res2.regime["spy_ok_partial"] is True
 
     # the helper: Close-only frames fall back to Close; the 2-dp window gets half-cent slack
     import pandas as pd
@@ -507,7 +505,6 @@ def test_breadth_store_append_replace_load():
         with open(p, "a", encoding="utf-8") as f:
             f.write("garbage,line\n")
         assert len(bs.load(p)) == 2
-        assert bs.phase2_by_date(rows) == {"2026-09-22": 20.0, "2026-09-23": 20.0}
         try:
             bs.append({"date": "2026-09-24"}, p)
             raise AssertionError("a malformed row must raise")

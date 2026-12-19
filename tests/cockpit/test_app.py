@@ -1094,8 +1094,8 @@ def test_trade_panel_gate_blocks_buys():
 def test_app_tape_banner_and_advice():
     """§6.78 (audits #8/#9): the regime chip is coloured by label PREFIX — "TRANSITIONAL /
     Uncertain" rendered green before, because it contains "on" — and at the point of
-    action the trade panel states the book's weak-tape numbers beside the plan's and, while
-    SPY's recovery streak is short, the backtest's re-entry lag. Advice only."""
+    action the trade panel states the book's weak-tape numbers beside the plan's. Advice
+    only. The backtest's 15-session wait before buying again was shown here until §6.142."""
     try:
         from streamlit.testing.v1 import AppTest
     except Exception as e:
@@ -1110,8 +1110,7 @@ def test_app_tape_banner_and_advice():
     result = screen_universe(list(prices), prices, spy, get_fundamentals=None,
                              cfg=ScanConfig(min_rs=0.0))
     result.regime = {**result.regime, "regime": "TRANSITIONAL / Uncertain",
-                     "should_generate_buys": False, "spy_ok_streak": 3,
-                     "spy_ok_satisfied": False}
+                     "should_generate_buys": False}
     _wl = [{"ticker": "AAA", "judged_pivot": None, "date_added": None,
             "pivot_source": None, "note": ""}]
     app_path = str(ROOT / "src" / "stock_screener" / "cockpit" / "app.py")
@@ -1127,7 +1126,7 @@ def test_app_tape_banner_and_advice():
     assert ":orange-background[TRANSITIONAL / Uncertain]" in rendered, \
         "TRANSITIONAL must not render as risk-on green"
     assert "(plan: 7.5%)" in rendered
-    assert "**3/15** sessions" in rendered, "re-entry lag caption missing"
+    assert "sessions" not in rendered and "buying again" not in rendered
 
 
 def test_trade_panel_stop_captions():

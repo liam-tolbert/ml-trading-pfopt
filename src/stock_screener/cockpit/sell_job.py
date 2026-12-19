@@ -99,20 +99,9 @@ def _strength(positions, open_by_sym, today=None) -> dict:
 
 
 def _market(spy_note) -> dict:
-    """The plan's market inputs: the trigger report's SPY note and the streak of settled
-    closes with SPY back in Stage 1 or 2. The note is from the 16:10 settled close, newer
-    than the scan. The streak MUST read saved daily prices only: this job never
-    downloads."""
-    streak = None
-    try:
-        from src.stock_screener.cockpit import advisories, breadth_store, data_feed
-        spy_df = data_feed.get_many_prices(["SPY"], allow_network=False).get("SPY")
-        hist = breadth_store.load()
-        streak = advisories.spy_confirm_streak(
-            spy_df, phase2_by_date=breadth_store.phase2_by_date(hist) if hist else None)
-    except Exception:
-        streak = None
-    return {"spy_note": spy_note, "streak": streak}
+    """The plan's market inputs: the trigger report's SPY note, from the 16:10 settled
+    close, which is newer than the scan."""
+    return {"spy_note": spy_note}
 
 
 def cmd_plan(date: Optional[str], write: bool) -> int:

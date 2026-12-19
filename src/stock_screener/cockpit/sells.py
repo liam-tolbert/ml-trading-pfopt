@@ -66,8 +66,8 @@ def build_sell_plan(positions: List[dict], pillars: Dict[str, dict], *,
     sale. Pillar orders sell the whole position (``exit: "full"``); qty is re-read at
     execution.
 
-    ``market`` is ``{spy_note, streak}``: the trigger report's SPY note and
-    :func:`advisories.spy_confirm_streak`. It adds a ``plan["market"]`` record, which the
+    ``market`` is ``{spy_note}``: the trigger report's SPY note. It adds a
+    ``plan["market"]`` record (``{spy_phase, turn}``), which the
     next plan uses to tell which evening the market turned, and a note when the market
     calls for one. On the evening SPY first closes in Stage 4
     (:func:`advisories.market_turn`), the note says to reduce. With
@@ -133,14 +133,11 @@ def build_sell_plan(positions: List[dict], pillars: Dict[str, dict], *,
         turn = advisories.market_turn(market.get("spy_note"),
                                       (prior_plan or {}).get("market"),
                                       has_prior_plan=prior_plan is not None)
-        stk = market.get("streak") or {}
-        market_rec = {"spy_phase": turn["spy_phase"], "turn": turn["turn"],
-                      "streak": stk.get("streak")}
+        market_rec = {"spy_phase": turn["spy_phase"], "turn": turn["turn"]}
         frac = doctrine.MARKET_TURN_REDUCE_FRACTION
         if turn["turn"]:
             notes.append(f"MARKET: SPY closed in Stage 4 today. Cut back (sell "
-                         f"{frac:.0%} of each position) and buy nothing new until SPY "
-                         f"recovers for {doctrine.REGIME_CONFIRM_DAYS} sessions.")
+                         f"{frac:.0%} of each position) and buy nothing new.")
             if doctrine.MARKET_TURN_CAN_TRADE:
                 full = {o["symbol"] for o in orders}
                 for pos in positions:
@@ -162,12 +159,6 @@ def build_sell_plan(positions: List[dict], pillars: Dict[str, dict], *,
                          "cut back; decide by hand.")
         elif turn["stage4"]:
             notes.append("MARKET: SPY still in Stage 4 — stay defensive, no new buys.")
-        elif stk.get("streak") is not None and not stk.get("satisfied"):
-            notes.append(f"MARKET: SPY {stk['streak']}/{doctrine.REGIME_CONFIRM_DAYS} "
-                         "sessions back in Stage 1-2 — the wait before buying again "
-                         "isn't over; don't add yet"
-                         + (" (with breadth)" if stk.get("breadth") else " (SPY only)")
-                         + ".")
 
     for pos in positions:
         sym, held = pos.get("symbol"), int(pos.get("qty") or 0)
