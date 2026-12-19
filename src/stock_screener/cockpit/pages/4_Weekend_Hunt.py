@@ -257,9 +257,8 @@ with tab_triage:
             area = triage_view.area_text(str(trow.get("final_area") or ""),
                                          str(trow.get("area_drift") or ""))
             ern, trs, tpiv = tnums["earnings_in"], tnums["rs"], tnums["pivot"]
-            tpay = hunt_view.latest_payloads().get(tt)
+            tpay = hunt_view.hunt_payloads(hunt_path).get(tt)
             scan_lv = tpay.get("levels") if tpay is not None else None
-            drift = hunt_view.pivot_drift(drow, scan_lv)
             has_bars = tpay is not None and tpay.get("df") is not None
             # The range controls share the caption's row, so the chart starts no lower.
             # They are disabled, not left out, for a name with no bars: a widget that is
@@ -274,22 +273,14 @@ with tab_triage:
                                  horizontal=True, label_visibility="collapsed",
                                  disabled=not has_bars)
             weekly = c_week.toggle("Weekly", key="tri_weekly", disabled=not has_bars,
-                                   help="Weekly bars. With Base, the whole history shows. "
-                                        "The dotted white line is the hunt's day: bars "
-                                        "after it are newer than your answer.")
+                                   help="Weekly bars. With Base, the whole history shows.")
             if has_bars:
                 tfig = build_chart(tt, tpay["df"], vcp=tpay.get("vcp"),
                                    levels=hunt_view.hunt_levels(drow, scan_lv),
                                    leg_lines=True, weekly=weekly,
                                    lookback_days=triage_view.chart_days(
-                                       rsel, weekly, tpay["df"], tpay),
-                                   day_line=triage_view.hunt_day(meta))
+                                       rsel, weekly, tpay["df"], tpay))
                 tfig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=24, t=30, b=6))
-                if drift:
-                    tfig.add_hline(y=drift[0], row=1, col=1, line_dash="dot", line_width=1,
-                                   line_color="#9e9e9e", annotation_text="today's pivot",
-                                   annotation_position="top left",
-                                   annotation_font_color="#9e9e9e")
                 st.plotly_chart(tfig, width="stretch", key="tri_chart")
             else:
                 tsheet = hunt_view.sheet_for(hunt_path, state, tt)
@@ -297,15 +288,10 @@ with tab_triage:
                     tpanel = hunt_view.sheet_panel(tsheet[0], tsheet[3])
                     st.image(tpanel if tpanel is not None else str(tsheet[0]),
                              width=SHEET_WIDTH)
-                    st.caption("Not in the latest scan: the hunt's chart.")
+                    st.caption("The hunt's chart sheet: this hunt saved no bars for it.")
                 else:
-                    st.info("No chart: this stock is not in the latest scan and the hunt "
-                            "left no sheet for it.")
-            if drift:
-                st.caption(f":orange[Since the hunt the scan finds the pivot at {drift[0]:.2f} "
-                           f"({drift[1]:+.1f}% vs the hunt's {_fmt(tnums['pivot'])}).] The "
-                           "levels drawn, the numbers and ⭐ Add use the hunt's pivot; save "
-                           "the new one with 📌 on the scan page if you think it is right.")
+                    st.info("No chart: this hunt saved no bars for this stock and left no "
+                            "sheet for it.")
 
             # Under the chart: the entry numbers, Step 2 and the catalyst, side by side.
             colNum, colFund, colCat = st.columns([1, 1.2, 1.2])

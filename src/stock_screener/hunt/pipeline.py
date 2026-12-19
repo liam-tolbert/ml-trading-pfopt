@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, Iterable, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -90,6 +91,33 @@ def load_scan(path: Optional[Path] = None,
         raise HuntError(f"scan is {age_days:.1f} days old (> {max_age_days:.0f}) — "
                         "refresh it from the cockpit before hunting.")
     return bundle
+
+
+PAYLOADS_FILE = "payloads.pkl"     # a hunt's own copy of its shown names' scan payloads
+
+
+def save_payloads(hunt_dir: Path, payloads: Dict[str, dict], tickers: Iterable[str]) -> Path:
+    """Save the scan payloads of ``tickers`` in ``hunt_dir`` as ``PAYLOADS_FILE``, a
+    pickled ``{ticker: payload}``. A ticker with no payload is left out. The file is
+    written under another name and renamed, so a reader never sees half of it. Returns
+    the path."""
+    path = Path(hunt_dir) / PAYLOADS_FILE
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        pickle.dump({t: payloads[t] for t in tickers if t in payloads}, f)
+    os.replace(tmp, path)
+    return path
+
+
+def load_payloads(hunt_dir: Path) -> Dict[str, dict]:
+    """The payloads ``save_payloads`` left in ``hunt_dir``, by ticker. ``{}`` when the
+    hunt saved none or the file cannot be read. Never raises."""
+    try:
+        with open(Path(hunt_dir) / PAYLOADS_FILE, "rb") as f:
+            d = pickle.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
 
 
 def status(bundle: ScanBundle) -> dict:

@@ -12,13 +12,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-import pandas as pd
-
 from tests.cockpit._common import *  # noqa: F401,F403
 from tests.cockpit._common import ROOT, _rendered_text
 
 from src.stock_screener.cockpit import bench_view, cache, hunt_view, triage_view  # noqa: E402
-from src.stock_screener.cockpit.charts import build_chart  # noqa: E402
 from src.stock_screener.cockpit.export import load_watchlist  # noqa: E402
 from src.stock_screener.hunt import pipeline as pl  # noqa: E402
 from src.stock_screener.hunt import shortlist as sh  # noqa: E402
@@ -33,7 +30,10 @@ class _HuntDir:
     """A temp ``data/cockpit/hunt`` with one dated folder, and the patches a page needs:
     HUNT_DIR, the hunt's watchlist read, the app's watchlist path and triggers dir.
     ``shown`` is the shortlist's shown tickers in rank order: AAA, BBB, DDD (EEE is hidden
-    for earnings)."""
+    for earnings). The folder holds no saved payloads until ``save`` is called."""
+
+    def save(self, payloads: dict) -> None:
+        pl.save_payloads(self.path, payloads, list(payloads))
 
     def __enter__(self):
         self._td = tempfile.TemporaryDirectory()
@@ -218,7 +218,7 @@ def test_hunt_page_empty_state():
 
 def test_hunt_page_renders_and_steps():
     """The click-through on the Triage tab: rank order, wrap-around, the hunt's sheet when
-    the name is not in the latest scan, and the boxes under the chart. There is no Review
+    the hunt saved no bars for the name, and the boxes under the chart. There is no Review
     tab: it showed the rules review's PASS names until §6.134."""
     with _HuntDir() as h:
         assert h.shown == ["AAA", "BBB", "DDD"], h.shown
@@ -236,7 +236,7 @@ def test_hunt_page_renders_and_steps():
         assert "The hunt's numbers" in text, "the from-row Step-2 panel"
         assert "**Pivot** 100.00" in text and "**stop** 97.00" in text
         assert at.get("imgs") and not at.get("plotly_chart"), "the hunt's sheet panel"
-        assert "Not in the latest scan" in text
+        assert "saved no bars" in text
         at.button(key="tri_next").click().run()
         assert "2 of 3 · **BBB**" in _rendered_text(at)
         assert "Not read for this hunt" in _rendered_text(at)
@@ -250,10 +250,10 @@ def test_hunt_page_renders_and_steps():
         assert triage_view.load_decisions().empty, "stepping answers nothing"
 
 
-def test_hunt_levels_and_drift():
+def test_hunt_levels():
     """§6.105(c): mid-week the detector re-anchors pivots (GH 180.90 → 191.01, SCSC
-    58.80 → 66.78 on 2026-10-06), so the chart draws the hunt's levels and flags today's
-    pivot apart."""
+    58.80 → 66.78 on 2026-10-06), so the chart draws the hunt's levels. The note that
+    flagged today's pivot apart went with the latest scan's chart (§6.140)."""
     row = {"pivot": 100.0, "stop": 92.0}
     scan = {"pivot": 113.6, "stop": 102.0, "breakout_today": True, "volume_ratio": 1.7}
     lv = hunt_view.hunt_levels(row, scan)
@@ -261,49 +261,42 @@ def test_hunt_levels_and_drift():
     assert lv["buy_zone"] == (100.0, 105.0) and abs(lv["target"] - 125.0) < 1e-9
     assert lv["breakout_today"] is True and lv["volume_ratio"] == 1.7, "scan-only keys kept"
     assert scan["pivot"] == 113.6, "the scan's levels are not mutated"
-    now, pct = hunt_view.pivot_drift(row, scan)
-    assert now == 113.6 and abs(pct - 13.6) < 1e-9
-    assert hunt_view.pivot_drift(row, {"pivot": 100.3}) is None, "under 0.5% is rounding"
-    assert hunt_view.pivot_drift(row, None) is None and hunt_view.pivot_drift(row, {}) is None
     assert hunt_view.hunt_levels({"pivot": 100.0, "stop": ""}, scan)["stop"] == 102.0, \
         "a hunt row without a stop keeps the scan's"
     assert hunt_view.hunt_levels({"pivot": ""}, scan) == scan
 
 
-def test_hunt_page_chart_path_when_scanned():
-    """A name in the latest scan gets the scan's chart with the hunt's levels and the
-    shared Step-2 panel; a pivot the scan has since moved is flagged under the chart
-    (§6.105(c)). A name the scan no longer holds falls back to the hunt's sheet."""
+def test_hunt_page_chart_path():
+    """A name with a saved payload gets the interactive chart with the hunt's levels and
+    the shared Step-2 panel. A name without one falls back to the hunt's sheet, and to a
+    plain message when no sheet lists it."""
     with _HuntDir() as h:
         payload = _payload(100.0, 102.0)
         payload["fundamentals"].update({"revenue_qoq": 5.0, "eps_qoq": 7.0,
                                         "operating_margin": 21.0, "margin_trend": 1.5})
-        with patch.object(hunt_view, "latest_payloads", return_value={"AAA": payload}):
-            at = _apptest()
-            if at is None:
-                return
-            at.run()
-            assert not at.exception, at.exception
-            text = _rendered_text(at)
-            assert "+25.0%" in text and "+5.0%" in text, text[:800]
-            assert "The hunt's numbers" not in text, "the shared Step-2 panel"
-            assert at.get("plotly_chart") and not at.get("imgs"), "the scan's chart"
-            assert "Since the hunt" not in text, "the pivot has not moved"
-        moved = _payload(110.0, 102.0)
-        with patch.object(hunt_view, "latest_payloads", return_value={"AAA": moved}):
-            at = _apptest()
-            at.run()
-            assert not at.exception, at.exception
-            text = _rendered_text(at)
-            assert "110.00" in text and "(+10.0%" in text, text[:900]
-            assert "**Pivot** 100.00" in text, "the numbers stay the hunt's"
+        h.save({"AAA": payload})
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        text = _rendered_text(at)
+        assert "+25.0%" in text and "+5.0%" in text, text[:800]
+        assert "The hunt's numbers" not in text, "the shared Step-2 panel"
+        assert at.get("plotly_chart") and not at.get("imgs"), "the saved bars' chart"
+        (h.path / pl.PAYLOADS_FILE).unlink()
+        at = _apptest()
+        at.run()
+        assert not at.exception, at.exception
+        assert not at.get("plotly_chart") and at.get("imgs"), "the hunt's sheet"
+        assert "saved no bars" in _rendered_text(at)
         (h.path / "charts" / "sheets.json").write_text(
             json.dumps({"sheet_001.png": ["BBB", "DDD", "EEE"]}))
         at = _apptest()
         at.run()
         assert not at.exception, at.exception
         assert not at.get("plotly_chart") and not at.get("imgs")
-        assert any("No chart" in str(i.value) for i in at.info), "no scan and no sheet"
+        assert any("No chart" in str(i.value) for i in at.info), "no bars and no sheet"
 
 
 def test_hunt_page_add_to_watchlist():
@@ -410,28 +403,27 @@ def test_triage_view_decisions():
 
 
 def test_hunt_page_triage():
-    """The Triage tab steps the shown names with the scan's chart, saves Yes / Watch / No
+    """The Triage tab steps the shown names with the hunt's chart, saves Yes / Watch / No
     and moves on."""
     with _HuntDir() as h:
         shown = h.shown
-        payload = _payload(100.0, 102.0)
-        with patch.object(hunt_view, "latest_payloads", return_value={shown[0]: payload}):
-            at = _apptest()
-            if at is None:
-                return
-            at.run()
-            assert not at.exception, at.exception
-            tab = at.tabs[0]
-            text = " ".join(str(m.value) for m in list(tab.markdown) + list(tab.caption))
-            assert f"1 of {len(shown)} · **{shown[0]}**" in text, text[:600]
-            assert "0 of" in text and "answered" in text
-            assert at.get("plotly_chart"), "the scan's chart with leg lines"
-            at.button(key="tri_no").click().run()
-            assert not at.exception, at.exception
-            made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
-            assert made == {shown[0]: "no"}, made
-            text = " ".join(str(m.value) for m in list(at.tabs[0].markdown))
-            assert f"2 of {len(shown)} · **{shown[1]}**" in text, text[:400]
+        h.save({shown[0]: _payload(100.0, 102.0)})
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        tab = at.tabs[0]
+        text = " ".join(str(m.value) for m in list(tab.markdown) + list(tab.caption))
+        assert f"1 of {len(shown)} · **{shown[0]}**" in text, text[:600]
+        assert "0 of" in text and "answered" in text
+        assert at.get("plotly_chart"), "the hunt's chart with leg lines"
+        at.button(key="tri_no").click().run()
+        assert not at.exception, at.exception
+        made = triage_view.decided(triage_view.load_decisions(), HUNT_DATE)
+        assert made == {shown[0]: "no"}, made
+        text = " ".join(str(m.value) for m in list(at.tabs[0].markdown))
+        assert f"2 of {len(shown)} · **{shown[1]}**" in text, text[:400]
 
 
 def _candles(at) -> int:
@@ -455,69 +447,62 @@ def test_triage_chart_range():
     assert triage_view.chart_days("1Y", True, df, payload) == 365
     assert triage_view.chart_days("2Y / All", False, df, payload) is None
     with _HuntDir() as h:
-        with patch.object(hunt_view, "latest_payloads", return_value={h.shown[0]: payload}):
-            at = _apptest()
-            if at is None:
-                return
-            at.run()
-            assert not at.exception, at.exception
-            assert at.radio(key="tri_range").value == "Base"
-            assert not at.radio(key="tri_range").disabled
-            in_base = _candles(at)
-            assert in_base < len(df), (in_base, len(df))
-            at.radio(key="tri_range").set_value("2Y / All").run()
-            assert not at.exception, at.exception
-            assert _candles(at) == len(df), "every daily bar"
-            at.toggle(key="tri_weekly").set_value(True).run()
-            assert not at.exception, at.exception
-            assert _candles(at) < in_base, "weekly bars"
-            at.button(key="tri_next").click().run()
-            assert not at.exception, at.exception
-            assert at.radio(key="tri_range").disabled, "a name with no bars"
-            at.button(key="tri_prev").click().run()
-            assert at.radio(key="tri_range").value == "2Y / All", "the choice is kept"
-            assert at.toggle(key="tri_weekly").value is True
+        h.save({h.shown[0]: payload})
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        assert at.radio(key="tri_range").value == "Base"
+        assert not at.radio(key="tri_range").disabled
+        in_base = _candles(at)
+        assert in_base < len(df), (in_base, len(df))
+        at.radio(key="tri_range").set_value("2Y / All").run()
+        assert not at.exception, at.exception
+        assert _candles(at) == len(df), "every daily bar"
+        at.toggle(key="tri_weekly").set_value(True).run()
+        assert not at.exception, at.exception
+        assert _candles(at) < in_base, "weekly bars"
+        at.button(key="tri_next").click().run()
+        assert not at.exception, at.exception
+        assert at.radio(key="tri_range").disabled, "a name with no bars"
+        at.button(key="tri_prev").click().run()
+        assert at.radio(key="tri_range").value == "2Y / All", "the choice is kept"
+        assert at.toggle(key="tri_weekly").value is True
 
 
-def _day_lines(fig: dict) -> list:
-    """The bar dates (``YYYY-MM-DD``) of a figure's dotted white vertical lines."""
-    return [str(s["x0"])[:10] for s in fig.get("layout", {}).get("shapes", [])
-            if s.get("line", {}).get("color") == "white"
-            and s.get("line", {}).get("dash") == "dot" and s.get("x0") == s.get("x1")]
-
-
-def test_triage_hunt_day_line():
-    """The Triage chart marks the hunt's day with a dotted white line. The chart is drawn
-    from the latest scan while Step 4 shows the hunt's numbers: on 2026-12-09 GFF's chart
-    read 18, 9, 6, 8 against the hunt's 12, 18, 9, 6, 4 of 2026-12-04, with nothing to show
-    which bars were newer than the user's answer. The user asked for the line."""
-    assert triage_view.hunt_day({"scan_time": "2026-12-04 16:40:23.3"}) == \
-        pd.Timestamp("2026-12-04")
-    assert triage_view.hunt_day({}) is None
-    assert triage_view.hunt_day({"scan_time": "soon"}) is None
-    df = _payload(100.0, 102.0)["df"]
-    fri = [x for x in df.index if x.dayofweek == 4][-3]
-    one = lambda **kw: _day_lines(json.loads(build_chart("AAA", df, **kw).to_json()))  # noqa: E731
-    assert one() == []
-    assert one(day_line=fri) == [str(fri.date())]
-    assert one(day_line=fri + pd.Timedelta(days=1)) == [str(fri.date())], \
-        "a Saturday: the last bar before it"
-    assert one(day_line=fri - pd.Timedelta(days=2), weekly=True) == [str(fri.date())], \
-        "weekly: the week holding the day"
-    assert one(day_line=df.index[-1] + pd.Timedelta(days=30)) == [str(df.index[-1].date())]
-    assert one(day_line=df.index[0], lookback_days=30) == [], "outside the window"
-    assert one(day_line=df.index[0] - pd.Timedelta(days=5)) == [], "before the first bar"
+def test_triage_chart_is_the_hunts():
+    """The Triage chart shows the hunt's own bars and nothing later. Until 2026-12-10 it
+    was drawn from the latest scan: on 2026-12-09 GFF's chart read 18, 9, 6, 8 against the
+    hunt's 12, 18, 9, 6, 4 of 2026-12-04. A dotted line on the hunt's day (§6.139) marked
+    the cutoff for a few hours; the user then asked for charts that stop at the hunt
+    (§6.140)."""
+    assert not hasattr(hunt_view, "latest_payloads") and not hasattr(hunt_view, "pivot_drift")
     with _HuntDir() as h:
+        first = h.shown[0]
+        assert hunt_view.hunt_payloads(h.path) == {}, "a hunt that saved none"
         payload = _payload(100.0, 102.0)
-        with patch.object(hunt_view, "latest_payloads", return_value={h.shown[0]: payload}):
-            at = _apptest()
-            if at is None:
-                return
-            at.run()
-            assert not at.exception, at.exception
-            spec = json.loads(at.get("plotly_chart")[0].proto.spec)
-            assert _day_lines(spec) == [str(payload["df"].index[-1].date())], \
-                "the fixture's scan is newer than its bars"
+        h.save({first: payload})
+        got = hunt_view.hunt_payloads(h.path)
+        assert list(got) == [first] and got[first]["df"].equals(payload["df"])
+        assert hunt_view.hunt_payloads(h.path) is got, "the file is read once"
+        (h.path / pl.PAYLOADS_FILE).write_bytes(b"not a pickle")
+        assert hunt_view.hunt_payloads(h.path) == {}, "an unreadable file"
+        h.save({first: payload})
+        at = _apptest()
+        if at is None:
+            return
+        at.run()
+        assert not at.exception, at.exception
+        spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+        candle = next(t for t in spec["data"] if t["type"] == "candlestick")
+        assert str(candle["x"][-1])[:10] == str(payload["df"].index[-1].date()), \
+            "the last bar is the hunt's last bar"
+        assert "today's pivot" not in json.dumps(spec)
+        assert "Since the hunt" not in _rendered_text(at)
+        at.button(key="tri_next").click().run()
+        assert not at.exception, at.exception
+        assert not at.get("plotly_chart") and at.get("imgs"), "no saved bars: the sheet"
 
 
 def test_triage_find_box():

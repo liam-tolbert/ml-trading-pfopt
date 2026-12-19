@@ -993,7 +993,8 @@ def test_below_200_from():
 def test_shortlist_command():
     """Plan 2026-11-30 §4: `hunt shortlist` writes the week's shortlist.csv and `news`
     reads the shown names. Last week's No on the same pivot and leg count hid the name
-    until §6.137; now it changes nothing."""
+    until §6.137; now it changes nothing. Since §6.140 it also saves the shown names'
+    payloads, which the Triage chart is drawn from."""
     import contextlib
     import io
     import json
@@ -1023,6 +1024,17 @@ def test_shortlist_command():
             sl = pd.read_csv(d / "shortlist.csv", keep_default_na=False)
             first = sl[sl["shown"] == 1].iloc[0]
             ok("every name has a row", len(sl) == 4 and int(sl["shown"].sum()) >= 1)
+            shown_now = sorted(sl.loc[sl["shown"] == 1, "ticker"])
+            kept = pl.load_payloads(d)
+            ok("it saves the shown names' payloads and no others",
+               sorted(kept) == shown_now
+               and json.loads(printed.getvalue())["payloads"] == len(shown_now))
+            ok("with the scan's own bars",
+               all(kept[t]["df"].equals(b.result.payloads[t]["df"]) for t in shown_now))
+            ok("a folder with no saved payloads reads as none",
+               pl.load_payloads(Path(td) / "nowhere") == {})
+            (Path(td) / pl.PAYLOADS_FILE).write_bytes(b"not a pickle")
+            ok("and so does an unreadable file", pl.load_payloads(Path(td)) == {})
             (pl.HUNT_DIR / sh.DECISIONS_CSV).write_text(
                 ",".join(sh.DECISION_COLUMNS) + "\n"
                 f"{first['ticker']},2026-08-16,no,{first['pivot']},{first['n_legs']},"

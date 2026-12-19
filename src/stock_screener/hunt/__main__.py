@@ -225,8 +225,10 @@ def cmd_shortlist(args) -> int:
                       areas=sh.areas_from(payloads, diag["ticker"]))
     sl.to_csv(d / "shortlist.csv", index=False)
     shown = _shown_rows(d, diag)
+    pl.save_payloads(d, payloads, shown["ticker"])
     print(json.dumps({"shortlist": str(d / "shortlist.csv"), "names": len(sl),
                       "shown": int(sl["shown"].sum()),
+                      "payloads": len(pl.load_payloads(d)),
                       "hidden": {k: int((sl["reason"] == k).sum()) for k in sh.REASONS},
                       "volume_confirmed": [r["ticker"] for r in shown.to_dict("records")
                                            if pl.volume_confirmed(r)]}, indent=2))

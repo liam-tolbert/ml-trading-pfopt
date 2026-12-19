@@ -41,8 +41,10 @@ bash scripts/hunt/hunt.sh <cmd>
 3. **`shortlist`** — writes `shortlist.csv`: every candidate, shown or hidden with a
    reason. A name is hidden when it closed under its 200-day during the base, is more than
    5% past or 5% below its pivot, or has earnings within 21 days. The user's Yes, Watch
-   and No hide nothing. Every other name is shown, closest to its pivot first. Note how
-   many are shown, the count for each reason, and the `volume_confirmed` names.
+   and No hide nothing. Every other name is shown, closest to its pivot first. It also
+   saves the shown names' bars as `payloads.pkl`, which the cockpit's Triage charts are
+   drawn from. Note how many are shown, the count for each reason, and the
+   `volume_confirmed` names.
 4. **`charts`** — renders the shown names' chart sheets (4 tickers per PNG, in shortlist
    order) into `data/cockpit/hunt/<date>/charts/`. It MUST run after `shortlist`.
 5. **`news`** — fetches the recent headlines of every shown name (public RSS feeds)

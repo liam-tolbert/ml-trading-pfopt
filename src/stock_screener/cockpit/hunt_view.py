@@ -1,15 +1,16 @@
 """What the Weekend Hunt page reads and does, without Streamlit, so it is unit-testable.
 
 A hunt result is a folder ``data/cockpit/hunt/<date>/`` the hunt PC pushes to the Pi
-(diagnostics.csv, shortlist.csv, meta.json, narrative.md, catalyst.json, report.html,
-charts/). This module finds those folders, gives the page each name's entry numbers,
-levels and chart sheet, leaves a request for the hunt PC and reads its status
+(diagnostics.csv, shortlist.csv, payloads.pkl, meta.json, narrative.md, catalyst.json,
+report.html, charts/). This module finds those folders, gives the page each name's entry
+numbers, levels, saved bars and chart sheet, leaves a request for the hunt PC and reads its status
 (``hunt_request``), and adds a stock to the watchlist. The names the page steps through
 come from ``triage_view``.
 """
 from __future__ import annotations
 
 import base64
+import functools
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -117,16 +118,10 @@ def entry_numbers(row: dict) -> dict:
             "depths": str(row.get("depths") or ""), "step3": str(row.get("step3") or "")}
 
 
-PIVOT_DRIFT_PCT = 0.5        # a smaller move is rounding, not a new pivot
-
-
 def hunt_levels(row: dict, scan_levels: Optional[dict] = None) -> dict:
-    """The chart's levels for a hunt's name: the hunt's pivot, with its stop, buy zone
-    and +25% target. The pivot detector moves the pivot as new daily prices arrive (a new
-    high starts a new base), so the latest scan's levels can differ from what the
-    shortlist and the watchlist entry refer to; the chart MUST show the hunt's. Keys the
-    hunt does not record (breakout flags, volume ratio) come from ``scan_levels`` when
-    given."""
+    """The chart's levels for a hunt's name: the diagnostics row's pivot, with its stop,
+    buy zone and +25% target. Keys the row does not record (breakout flags, volume ratio)
+    come from ``scan_levels``, the levels in the hunt's saved payload, when given."""
     nums = entry_numbers(row)
     out = dict(scan_levels or {})
     piv = nums["pivot"]
@@ -137,30 +132,23 @@ def hunt_levels(row: dict, scan_levels: Optional[dict] = None) -> dict:
     return out
 
 
-def pivot_drift(row: dict, scan_levels: Optional[dict]) -> Optional[Tuple[float, float]]:
-    """``(today's pivot, % vs the hunt's)`` when the latest scan detects a pivot at least
-    ``PIVOT_DRIFT_PCT`` away from the hunt's; None otherwise."""
-    hunt_piv = entry_numbers(row)["pivot"]
-    try:
-        now = float((scan_levels or {}).get("pivot"))
-    except (TypeError, ValueError):
-        return None
-    if not hunt_piv or not now:
-        return None
-    pct = (now / hunt_piv - 1.0) * 100.0
-    return (now, pct) if abs(pct) >= PIVOT_DRIFT_PCT else None
+@functools.lru_cache(maxsize=2)
+def _payloads_at(path: str, mtime_ns: int, size: int) -> Dict[str, dict]:
+    return pl.load_payloads(Path(path))
 
 
-def latest_payloads() -> Dict[str, dict]:
-    """The latest scan's payloads by ticker, or ``{}``. Never raises and never waits: a
-    scan worker with no result yet, the tests, or a worker error all read as "no
-    scan"."""
+def hunt_payloads(hunt_path: Path) -> Dict[str, dict]:
+    """The scan payloads the hunt saved for its shown names (``pipeline.PAYLOADS_FILE``),
+    by ticker: each name's bars, contractions and levels as of the hunt's scan. ``{}``
+    when the hunt saved none or the file cannot be read. Never raises.
+
+    The file is read again only when it changes, and every caller gets the same dict: it
+    MUST NOT be changed."""
     try:
-        from src.stock_screener.cockpit import scan_worker
-        res = scan_worker.get_worker().latest()
-        return dict(getattr(res, "payloads", None) or {})
-    except Exception:
+        st = (Path(hunt_path) / pl.PAYLOADS_FILE).stat()
+    except OSError:
         return {}
+    return _payloads_at(str(hunt_path), st.st_mtime_ns, st.st_size)
 
 
 def read_text(path: Path) -> str:
